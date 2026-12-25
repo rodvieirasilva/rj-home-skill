@@ -48,7 +48,7 @@ flowchart LR
 
 ## Running on `asus` (`process-compose` + Systemd User Service)
 
-Install the optimized release binaries (`~/.local/bin/rj-home-server` and `~/.local/bin/rj-home`), link `process-compose`, and enable/start `rj-home-skill.service` (which runs `process-compose up -t=false -f process-compose.yaml -p 9087` on `asus`):
+Install the optimized release binaries (`~/.local/bin/rj-home-server` and `~/.local/bin/rj-home`), link `process-compose`, and run under the unified host `process-compose.service` (`~/.config/process-compose/process-compose.yaml` on API port `9001` & MCP port `9002`):
 
 ```bash
 mise run service:install
@@ -57,10 +57,10 @@ mise run service:install
 Inspect & control via `process-compose` or `systemd`:
 
 ```bash
-mise run ps                    # list managed processes (rj-home-migrate, rj-home-server)
-mise run attach                # attach interactive process-compose TUI
-systemctl --user status rj-home-skill.service
-journalctl --user -u rj-home-skill.service -f
+mise run ps                    # list all host processes on port 9001
+mise run attach                # attach interactive process-compose TUI (port 9001)
+systemctl --user status process-compose.service
+journalctl --user -u process-compose.service -f
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8787/readyz
 curl -fsS http://127.0.0.1:8787/version
@@ -102,7 +102,7 @@ mise run skill:login
 mise run skill:deploy -- --dry-run
 
 # 3. Create/update the skill, build en-US + pt-BR models, enable on your Echos,
-#    save ALEXA_SKILL_ID into .env, and restart rj-home-skill.service
+#    save ALEXA_SKILL_ID into .env, and restart rj-home-server inside process-compose.service
 mise run skill:deploy
 
 # 4. Run a real end-to-end Alexa cloud simulation against your asus server
@@ -122,7 +122,7 @@ mise run skill:simulate -- --locale pt-BR "peça para casa romeu tocar garota de
    - Switch to `pt-BR`, paste [skill-package/interactionModels/custom/pt-BR.json](skill-package/interactionModels/custom/pt-BR.json), and click **Save & Build Model**.
 6. Under **Build → Endpoint**:
    - Select **HTTPS**, set Default Region URL to your `PUBLIC_BASE_URL` from `.env`, select **Trusted** / wildcard CA cert, and click **Save Endpoints**.
-7. Copy your **Skill ID** (`amzn1.ask.skill....`) into `.env` (`ALEXA_SKILL_ID=...`) and run `systemctl --user restart rj-home-skill.service`.
+7. Copy your **Skill ID** (`amzn1.ask.skill....`) into `.env` (`ALEXA_SKILL_ID=...`) and run `process-compose process restart rj-home-server -p 9001`.
 
 </details>
 

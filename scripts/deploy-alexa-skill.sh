@@ -11,7 +11,7 @@
 #   4. Persists any newly created ALEXA_SKILL_ID back into .env atomically.
 #   5. Uploads & builds both en-US and pt-BR interaction models and waits for SUCCEEDED.
 #   6. Enables the skill in development stage on your Amazon account / Echo devices.
-#   7. Restarts rj-home-skill.service so the new ALEXA_SKILL_ID takes effect immediately.
+#   7. Restarts rj-home-server inside process-compose.service so ALEXA_SKILL_ID takes effect immediately.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -210,9 +210,9 @@ log "Refreshing development skill enablement on your Amazon account / Echo devic
 ask smapi delete-skill-enablement -p "$ASK_PROFILE" -s "$ALEXA_SKILL_ID" -g development >/dev/null 2>&1 || true
 ask smapi set-skill-enablement -p "$ASK_PROFILE" -s "$ALEXA_SKILL_ID" -g development >/dev/null
 
-if [[ "$SKIP_RESTART" -eq 0 ]] && systemctl --user is-active rj-home-skill.service >/dev/null 2>&1; then
-	log "Restarting rj-home-skill.service so ALEXA_SKILL_ID is loaded..."
-	systemctl --user restart rj-home-skill.service
+if [[ "$SKIP_RESTART" -eq 0 ]] && systemctl --user is-active process-compose.service >/dev/null 2>&1; then
+	log "Restarting rj-home-server inside process-compose.service so ALEXA_SKILL_ID is loaded..."
+	"${HOME}/.local/bin/process-compose" process restart rj-home-server -p "${PROCESS_COMPOSE_PORT:-9001}"
 	for _ in $(seq 1 20); do
 		ready_body="$(curl -fsS http://127.0.0.1:8787/readyz 2>/dev/null || true)"
 		if [[ "$ready_body" == *'"configured"'* ]]; then

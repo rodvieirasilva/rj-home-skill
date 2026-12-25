@@ -6,13 +6,16 @@ BIN_DIR="${HOME}/.local/bin"
 CFG_DIR="${HOME}/.config/rj-home-skill"
 DATA_DIR="${HOME}/.local/share/rj-home-skill"
 UNIT_DIR="${HOME}/.config/systemd/user"
+PC_DIR="${HOME}/.config/process-compose"
+PC_CONFIG="${PC_DIR}/process-compose.yaml"
+PC_PORT="${PROCESS_COMPOSE_PORT:-9001}"
 ENV_FILE="${CFG_DIR}/env"
 
 log() {
 	printf '[rj-home-install] %s\n' "$*" >&2
 }
 
-mkdir -p "$BIN_DIR" "$CFG_DIR" "$DATA_DIR" "$UNIT_DIR" "${REPO_ROOT}/.build/logs"
+mkdir -p "$BIN_DIR" "$CFG_DIR" "$DATA_DIR" "$UNIT_DIR" "${PC_DIR}/logs" "${REPO_ROOT}/.build/logs"
 
 log "Ensuring process-compose is installed via mise..."
 mise install process-compose
@@ -50,17 +53,100 @@ else
 	log "Preserving existing environment file at ${ENV_FILE}"
 fi
 
-install -m 0644 "${REPO_ROOT}/deploy/rj-home-skill.service" "${UNIT_DIR}/rj-home-skill.service"
+if [[ ! -f "$PC_CONFIG" ]]; then
+	log "Initializing unified host process-compose config at ${PC_CONFIG}..."
+	cat >"$PC_CONFIG" <<EOF
+version: "0.5"
 
-log "Reloading and restarting process-compose systemd user service (rj-home-skill.service)..."
+log_location: ${PC_DIR}/logs/process-compose.log
+log_level: info
+log_length: 1000
+
+mcp_server:
+  host: "0.0.0.0"
+  port: 9002
+  transport: "sse"
+  expose_control_tools: true
+  trusted_hosts:
+    - "*"
+
+processes:
+  rj-home-migrate:
+    working_dir: ${REPO_ROOT}
+    command: |
+      set -a
+      [ -f "\$HOME/.config/rj-home-skill/env" ] && . "\$HOME/.config/rj-home-skill/env"
+      [ -f ./.env ] && . ./.env
+      set +a
+      exec "\$HOME/.local/bin/rj-home-server" --migrate-only
+    availability:
+      restart: "no"
+
+  rj-home-server:
+    working_dir: ${REPO_ROOT}
+    command: |
+      set -a
+      [ -f "\$HOME/.config/rj-home-skill/env" ] && . "\$HOME/.config/rj-home-skill/env"
+      [ -f ./.env ] && . ./.env
+      set +a
+      exec "\$HOME/.local/bin/rj-home-server"
+    depends_on:
+      rj-home-migrate:
+        condition: process_completed_successfully
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8787
+        path: /healthz
+      initial_delay_seconds: 1
+      period_seconds: 5
+      timeout_seconds: 2
+      failure_threshold: 10
+    liveness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8787
+        path: /healthz
+      initial_delay_seconds: 5
+      period_seconds: 15
+      timeout_seconds: 2
+      failure_threshold: 3
+    availability:
+      restart: always
+      backoff_seconds: 3
+    shutdown:
+      signal: 15
+      timeout_seconds: 10
+EOF
+else
+	log "Preserving existing unified host config at ${PC_CONFIG}"
+fi
+
+# Retire legacy per-app systemd unit if present.
+if [[ -f "${UNIT_DIR}/rj-home-skill.service" ]]; then
+	log "Retiring legacy rj-home-skill.service in favor of unified process-compose.service..."
+	systemctl --user stop rj-home-skill.service || true
+	systemctl --user disable rj-home-skill.service || true
+	rm -f "${UNIT_DIR}/rj-home-skill.service"
+fi
+
+install -m 0644 "${REPO_ROOT}/deploy/process-compose.service" "${UNIT_DIR}/process-compose.service"
 systemctl --user daemon-reload
-systemctl --user enable --now rj-home-skill.service
-systemctl --user restart rj-home-skill.service
+systemctl --user enable process-compose.service
+
+if systemctl --user is-active --quiet process-compose.service; then
+	log "Restarting rj-home-migrate & rj-home-server inside running process-compose (port ${PC_PORT})..."
+	"${BIN_DIR}/process-compose" process restart rj-home-migrate -p "$PC_PORT" || true
+	"${BIN_DIR}/process-compose" process restart rj-home-server -p "$PC_PORT"
+else
+	log "Starting unified process-compose.service..."
+	systemctl --user start process-compose.service
+fi
 
 for _ in $(seq 1 30); do
 	if curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1; then
-		log "rj-home-skill is up and healthy via process-compose on http://127.0.0.1:8787"
-		"${BIN_DIR}/process-compose" process list -p 9087 || true
+		log "rj-home-server is up and healthy inside process-compose.service (port ${PC_PORT})"
+		"${BIN_DIR}/process-compose" process list -p "$PC_PORT" || true
 		curl -fsS http://127.0.0.1:8787/readyz
 		printf '\n'
 		exit 0
@@ -68,6 +154,6 @@ for _ in $(seq 1 30); do
 	sleep 0.5
 done
 
-log "ERROR: rj-home-skill did not become healthy in time"
-systemctl --user status rj-home-skill.service --no-pager >&2 || true
+log "ERROR: rj-home-server did not become healthy in time"
+systemctl --user status process-compose.service --no-pager >&2 || true
 exit 1

@@ -9,7 +9,7 @@ Guidelines for AI coding agents working in this repository.
   - `crates/rj-home-server`: Thin Axum HTTP transport (`POST /alexa`, `GET|HEAD /alexa/stream/{token}`, `/healthz`, `/readyz`, `/version`, `/metrics`, `/openapi.json`, `/docs`, `/llms.txt`, `/api/v1/*`, `POST /mcp`) + full E2E test suite.
   - `crates/rj-home-cli`: `rj-home` CLI binary (`play`, `queue`, `status`, `search`, `completions`, `mcp`, `version`).
 - **Alexa Skill Package:** `skill-package/skill.json` and `skill-package/interactionModels/custom/{en-US,pt-BR}.json`.
-- **Host Deployment:** Runs on `asus` (`192.168.15.8:8787`) via systemd user service (`deploy/rj-home-skill.service`).
+- **Host Deployment:** Runs on `asus` (`192.168.15.8:8787`) under the unified host `process-compose.service` (`deploy/process-compose.service`, `~/.config/process-compose/process-compose.yaml`, port `9001`).
 
 ## Essential Commands (`mise`)
 
@@ -17,7 +17,7 @@ Guidelines for AI coding agents working in this repository.
 - `mise run test:e2e` — deterministic E2E tests simulating signed Alexa song requests, AudioPlayer lifecycle, Range streaming, security attacks, and black-box CLI subprocesses.
 - `mise run test:live` — live YouTube E2E test against real YouTube via `yt-dlp` (`RJ_HOME_LIVE_TESTS=1`).
 - `mise run build` — build stripped release binaries (`rj-home-server`, `rj-home`).
-- `mise run service:install` — build, install to `~/.local/bin`, and restart `rj-home-skill.service` on `asus`.
+- `mise run service:install` — build, install to `~/.local/bin`, and restart `rj-home-server` inside `process-compose.service` on `asus`.
 
 ## Engineering & Security Guardrails
 

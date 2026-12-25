@@ -68,15 +68,15 @@ description = "Start rj-home-skill locally via process-compose (interactive TUI)
 run = "mkdir -p .build/logs && process-compose up -f process-compose.yaml -p 9087"
 
 [tasks.ps]
-description = "List processes managed by the local process-compose instance"
-run = "process-compose process list -p 9087"
+description = "List processes managed by the host process-compose service (port 9001)"
+run = "process-compose process list -p ${PROCESS_COMPOSE_PORT:-9001}"
 
 [tasks.attach]
-description = "Attach interactive TUI to the running process-compose instance"
-run = "process-compose attach -p 9087"
+description = "Attach interactive TUI to the host process-compose service (port 9001)"
+run = "process-compose attach -p ${PROCESS_COMPOSE_PORT:-9001}"
 
 [tasks."service:install"]
-description = "Build release binaries, install into ~/.local/bin, and run via process-compose systemd user service on asus"
+description = "Build release binaries, install into ~/.local/bin, and run under unified process-compose.service on asus"
 run = "./scripts/install-asus-service.sh"
 
 [tasks."skill:login"]
