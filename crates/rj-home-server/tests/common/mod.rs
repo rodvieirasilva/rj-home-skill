@@ -408,6 +408,8 @@ pub async fn spawn_test_server() -> TestServerHandle {
         mdc_fields: "all".into(),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
+        autoplay_enabled: true,
+        autoplay_queue_size: 8,
     };
 
     let store = PlaybackStore::open_in_memory().unwrap();

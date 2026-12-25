@@ -1,6 +1,7 @@
 pub mod app;
 pub mod error;
 pub mod metrics;
+pub mod prewarm;
 pub mod routes;
 pub mod state;
 

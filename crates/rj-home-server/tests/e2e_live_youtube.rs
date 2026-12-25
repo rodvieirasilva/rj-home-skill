@@ -58,6 +58,8 @@ async fn live_e2e_alexa_requests_multiple_real_youtube_songs_and_streams_audio()
         mdc_fields: "all".into(),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 3,
+        autoplay_enabled: true,
+        autoplay_queue_size: 8,
     };
 
     let yt: Arc<dyn YouTubeProvider> = Arc::new(YtDlpProvider::new(

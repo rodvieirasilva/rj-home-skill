@@ -6,11 +6,13 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use bytes::Bytes;
+use futures_util::stream;
 use rj_home_core::alexa::{AlexaRequestEnvelope, VerificationHeaders};
+use rj_home_core::observability::scrub_url;
 use rj_home_core::AppError;
 use tokio::process::Command;
 use tokio_util::io::ReaderStream;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -102,6 +104,39 @@ pub async fn stream_audio(
         ApiError::new(err, request_id.clone())
     })?;
 
+    // Fast path: if a live pre-warmed yt-dlp stream is ready and this is a fresh GET playback
+    // (no non-zero Range seek), hand the stream directly to the Echo in <1 ms!
+    let is_fresh_start = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .is_none_or(|r| r.trim() == "bytes=0-");
+    if method == Method::GET && is_fresh_start {
+        if let Some(rx) = state.prewarmer.take(&claims.video_id).await {
+            info!(
+                video_id = %claims.video_id,
+                "serving pre-warmed YouTube audio stream"
+            );
+            let byte_stream =
+                stream::unfold(
+                    rx,
+                    |mut r| async move { r.recv().await.map(|item| (item, r)) },
+                );
+            let mut resp = Response::builder()
+                .status(StatusCode::OK)
+                .body(Body::from_stream(byte_stream))
+                .map_err(|e| {
+                    state.metrics.inc_stream_error();
+                    ApiError::new(
+                        AppError::internal(format!("prewarm response error: {e}")),
+                        request_id,
+                    )
+                })?;
+            resp.headers_mut()
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4"));
+            return Ok(resp);
+        }
+    }
+
     let resolved = state
         .youtube
         .resolve_stream(&claims.video_id)
@@ -131,14 +166,40 @@ pub async fn stream_audio(
         upstream_req = upstream_req.header(k.as_str(), v.as_str());
     }
 
-    let upstream_resp = upstream_req.send().await.map_err(|e| {
-        state.metrics.inc_stream_error();
-        error!(video_id = %claims.video_id, error = %e, "upstream audio fetch failed");
-        ApiError::new(
-            AppError::upstream(format!("failed to fetch upstream audio: {e}")),
-            request_id.clone(),
-        )
-    })?;
+    let upstream_resp = match upstream_req.send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            warn!(
+                video_id = %claims.video_id,
+                upstream = %scrub_url(&resolved.url),
+                error = %e,
+                "upstream audio fetch failed; falling back to yt-dlp direct pipe"
+            );
+            if method == Method::HEAD {
+                let mut b = Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, resolved.content_type.as_str());
+                if let Some(len) = resolved.content_length {
+                    b = b.header(header::CONTENT_LENGTH, len.to_string());
+                }
+                return b.body(Body::empty()).map_err(|err| {
+                    ApiError::new(
+                        AppError::internal(format!("head fallback error: {err}")),
+                        request_id,
+                    )
+                });
+            }
+            return stream_via_yt_dlp(
+                &state.config.yt_dlp_bin,
+                &claims.video_id,
+                &resolved.content_type,
+            )
+            .map_err(|err| {
+                state.metrics.inc_stream_error();
+                ApiError::new(err, request_id)
+            });
+        }
+    };
 
     let status =
         StatusCode::from_u16(upstream_resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -274,6 +335,7 @@ fn stream_via_yt_dlp(
             "--no-playlist",
             "--no-warnings",
             "--quiet",
+            "--force-ipv4",
             "-f",
             "bestaudio[ext=m4a]/140/bestaudio[ext=mp3]/bestaudio",
             "-o",

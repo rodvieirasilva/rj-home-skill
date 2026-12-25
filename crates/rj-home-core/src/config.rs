@@ -40,6 +40,8 @@ pub struct Config {
     pub mdc_fields: String,
     pub shutdown_timeout: Duration,
     pub max_consecutive_failures: u32,
+    pub autoplay_enabled: bool,
+    pub autoplay_queue_size: usize,
 }
 
 impl Config {
@@ -136,6 +138,10 @@ impl Config {
         let shutdown_timeout = Duration::from_secs(parse_u64(env, "SHUTDOWN_TIMEOUT_SECS", 10)?);
         let max_consecutive_failures =
             u32::try_from(parse_u64(env, "MAX_CONSECUTIVE_FAILURES", 3)?).unwrap_or(3);
+        let autoplay_enabled = parse_bool(env, "AUTOPLAY_ENABLED", true)?;
+        let autoplay_queue_size = usize::try_from(parse_u64(env, "AUTOPLAY_QUEUE_SIZE", 8)?)
+            .unwrap_or(8)
+            .clamp(1, 20);
 
         Ok(Self {
             bind_addr,
@@ -163,6 +169,8 @@ impl Config {
             mdc_fields,
             shutdown_timeout,
             max_consecutive_failures,
+            autoplay_enabled,
+            autoplay_queue_size,
         })
     }
 

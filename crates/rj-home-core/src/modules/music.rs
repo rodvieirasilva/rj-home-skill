@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,6 +17,9 @@ use crate::playback::{
 use crate::stream::StreamTokenSigner;
 use crate::youtube::{normalize_voice_query, SearchOptions, SearchOutcome, YouTubeProvider};
 
+/// Optional callback triggered whenever a track is about to play or is enqueued next.
+pub type PrefetchHook = Arc<dyn Fn(String) + Send + Sync>;
+
 /// Milestone 1 capability: play any music from YouTube via Alexa AudioPlayer + persistent queue.
 pub struct MusicModule {
     pub(crate) store: PlaybackStore,
@@ -24,6 +28,9 @@ pub struct MusicModule {
     public_base_url: String,
     max_consecutive_failures: u32,
     default_search: SearchOptions,
+    autoplay_enabled: bool,
+    autoplay_queue_size: usize,
+    prefetch_hook: Option<PrefetchHook>,
 }
 
 impl MusicModule {
@@ -59,7 +66,23 @@ impl MusicModule {
             public_base_url: public_base_url.into().trim_end_matches('/').to_string(),
             max_consecutive_failures,
             default_search,
+            autoplay_enabled: true,
+            autoplay_queue_size: 8,
+            prefetch_hook: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_autoplay(mut self, enabled: bool, queue_size: usize) -> Self {
+        self.autoplay_enabled = enabled;
+        self.autoplay_queue_size = queue_size.clamp(1, 20);
+        self
+    }
+
+    #[must_use]
+    pub fn with_prefetch_hook(mut self, hook: PrefetchHook) -> Self {
+        self.prefetch_hook = Some(hook);
+        self
     }
 
     pub(crate) async fn search_with_audit(
@@ -166,11 +189,58 @@ impl MusicModule {
         result
     }
 
-    /// Trigger background stream URL prefetch so audio starts immediately when Echo connects.
+    /// Trigger background stream pre-warming so audio starts immediately when Echo connects.
     pub fn prefetch_track(&self, video_id: String) {
+        if let Some(ref hook) = self.prefetch_hook {
+            hook(video_id);
+            return;
+        }
         let yt = self.youtube.clone();
         tokio::spawn(async move {
             let _ = yt.resolve_stream(&video_id).await;
+        });
+    }
+
+    /// Spawn a background task to populate YouTube Radio Mix (`RD<video_id>`) autoplay tracks
+    /// without adding any latency to the Alexa response.
+    fn spawn_autoplay_seed(&self, scope_id: &str, seed_video_id: &str, locale: Option<&str>) {
+        if !self.autoplay_enabled {
+            return;
+        }
+        let _ = self.store.clear_queue_by_requester(scope_id, "autoplay");
+        let store = self.store.clone();
+        let youtube = self.youtube.clone();
+        let scope = scope_id.to_string();
+        let seed = seed_video_id.to_string();
+        let limit = self.autoplay_queue_size;
+        let options = SearchOptions::from_locale(
+            locale,
+            &self.default_search.lang,
+            &self.default_search.region,
+            self.default_search.candidate_count,
+        );
+
+        tokio::spawn(async move {
+            match fetch_deduped_autoplay(&store, &youtube, &scope, &seed, limit, &options).await {
+                Ok(tracks) if !tracks.is_empty() => {
+                    let count = tracks.len();
+                    if let Err(err) = store.enqueue(&scope, &tracks, Some("autoplay")) {
+                        warn!(scope = %scope, error = %err, "failed to enqueue autoplay tracks");
+                    } else {
+                        info!(
+                            scope = %scope,
+                            seed_video_id = %seed,
+                            queued = count,
+                            next_title = %tracks[0].title,
+                            "seeded YouTube Radio autoplay queue"
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    warn!(seed_video_id = %seed, error = %err, "background autoplay fetch failed");
+                }
+            }
         });
     }
 
@@ -337,7 +407,9 @@ impl MusicModule {
         }
 
         let text = render_playing(speech, first);
-        self.start_track_response(scope_id, first, 0, text)
+        let response = self.start_track_response(scope_id, first, 0, text)?;
+        self.spawn_autoplay_seed(scope_id, &first.video_id, locale);
+        Ok(response)
     }
 
     async fn handle_queue_music(
@@ -560,7 +632,7 @@ impl MusicModule {
         Ok(AlexaResponseEnvelope::speak(speech.get(key), true))
     }
 
-    fn handle_audio_event(
+    async fn handle_audio_event(
         &self,
         scope_id: &str,
         envelope: &AlexaRequestEnvelope,
@@ -614,11 +686,58 @@ impl MusicModule {
                 let state = self.store.get_state(scope_id)?;
                 let prev_token = req_token.or(state.current_token.clone());
 
-                let next_track = if state.loop_enabled {
+                let mut next_track = if state.loop_enabled {
                     state.current_track.clone()
                 } else {
                     self.pop_next_for_scope(scope_id)?.map(|i| i.track)
                 };
+
+                // Continuous YouTube Radio autoplay refill when the queue runs dry.
+                if next_track.is_none() && self.autoplay_enabled {
+                    if let Some(ref current) = state.current_track {
+                        let options = SearchOptions::from_locale(
+                            envelope.request.locale.as_deref(),
+                            &self.default_search.lang,
+                            &self.default_search.region,
+                            self.default_search.candidate_count,
+                        );
+                        match fetch_deduped_autoplay(
+                            &self.store,
+                            &self.youtube,
+                            scope_id,
+                            &current.video_id,
+                            self.autoplay_queue_size,
+                            &options,
+                        )
+                        .await
+                        {
+                            Ok(mut tracks) if !tracks.is_empty() => {
+                                let first = tracks.remove(0);
+                                if !tracks.is_empty() {
+                                    let _ = self.store.enqueue(scope_id, &tracks, Some("autoplay"));
+                                }
+                                info!(
+                                    scope_id,
+                                    seed_video_id = %current.video_id,
+                                    next_video_id = %first.video_id,
+                                    next_title = %first.title,
+                                    remaining_queued = tracks.len(),
+                                    "refilled YouTube Radio autoplay on PlaybackNearlyFinished"
+                                );
+                                next_track = Some(first);
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                warn!(
+                                    scope_id,
+                                    seed_video_id = %current.video_id,
+                                    error = %err,
+                                    "autoplay refill failed on PlaybackNearlyFinished"
+                                );
+                            }
+                        }
+                    }
+                }
 
                 if let Some(track) = next_track {
                     let (directive, next_token) =
@@ -682,6 +801,38 @@ impl MusicModule {
             _ => Ok(AlexaResponseEnvelope::empty()),
         }
     }
+}
+
+async fn fetch_deduped_autoplay(
+    store: &PlaybackStore,
+    youtube: &Arc<dyn YouTubeProvider>,
+    scope_id: &str,
+    seed_video_id: &str,
+    limit: usize,
+    options: &SearchOptions,
+) -> Result<Vec<Track>, AppError> {
+    let raw = youtube
+        .related_tracks(seed_video_id, limit.saturating_add(4), options)
+        .await?;
+    let mut seen: HashSet<String> = HashSet::new();
+    seen.insert(seed_video_id.to_string());
+
+    if let Ok(history) = store.list_history(scope_id, 20) {
+        for h in history {
+            seen.insert(h.track.video_id);
+        }
+    }
+    if let Ok(queued) = store.list_queue(scope_id) {
+        for q in queued {
+            seen.insert(q.track.video_id);
+        }
+    }
+
+    Ok(raw
+        .into_iter()
+        .filter(|t| seen.insert(t.video_id.clone()))
+        .take(limit)
+        .collect())
 }
 
 fn render_playing(speech: LocalizedSpeech, track: &Track) -> String {
@@ -751,7 +902,7 @@ impl SkillModule for MusicModule {
         let req_type = envelope.request.request_type.as_str();
 
         if req_type.starts_with("AudioPlayer.") {
-            return self.handle_audio_event(&scope_id, envelope);
+            return self.handle_audio_event(&scope_id, envelope).await;
         }
 
         if req_type.starts_with("PlaybackController.") {

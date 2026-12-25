@@ -393,6 +393,21 @@ impl PlaybackStore {
         Ok(deleted)
     }
 
+    pub fn clear_queue_by_requester(
+        &self,
+        scope_id: &str,
+        requested_by: &str,
+    ) -> Result<usize, AppError> {
+        let conn = self.lock()?;
+        let deleted = conn
+            .execute(
+                "DELETE FROM queue_items WHERE scope_id = ?1 AND requested_by = ?2",
+                params![scope_id, requested_by],
+            )
+            .map_err(|e| AppError::storage(format!("clear_queue_by_requester: {e}")))?;
+        Ok(deleted)
+    }
+
     pub fn shuffle_queue(&self, scope_id: &str) -> Result<usize, AppError> {
         let mut conn = self.lock()?;
         let tx = conn

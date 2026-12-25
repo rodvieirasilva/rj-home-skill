@@ -100,6 +100,8 @@ async fn spawn_api_server() -> String {
         mdc_fields: "all".into(),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
+        autoplay_enabled: true,
+        autoplay_queue_size: 8,
     };
 
     let verifier = Arc::new(AlexaVerifier::production(false, None, 150).unwrap());

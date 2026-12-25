@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -27,7 +28,7 @@ const ALEXA_CERT_HOST: &str = "s3.amazonaws.com";
 const ALEXA_CERT_PATH_PREFIX: &str = "/echo.api/";
 const ALEXA_SAN_DNS: &str = "echo-api.amazon.com";
 const MAX_CERT_CHAIN_BYTES: usize = 64 * 1024;
-const CERT_CACHE_TTL: Duration = Duration::from_secs(3600);
+const CERT_CACHE_TTL: Duration = Duration::from_hours(24);
 
 /// HTTP headers used for Alexa Request Verification.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +54,7 @@ pub struct HttpCertFetcher {
 impl HttpCertFetcher {
     pub fn new() -> Result<Self, AppError> {
         let client = reqwest::Client::builder()
+            .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(4))
             .redirect(reqwest::redirect::Policy::none())

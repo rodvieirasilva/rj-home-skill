@@ -8,6 +8,7 @@ use rj_home_core::youtube::{SearchOptions, YouTubeProvider, YtDlpProvider};
 use rj_home_core::{AppError, BuildInfo, Config};
 
 use crate::metrics::Metrics;
+use crate::prewarm::StreamPrewarmer;
 
 /// Shared application state injected into Axum handlers.
 #[derive(Clone)]
@@ -20,6 +21,7 @@ pub struct AppState {
     pub verifier: Arc<AlexaVerifier>,
     pub registry: Arc<ModuleRegistry>,
     pub http_client: reqwest::Client,
+    pub prewarmer: StreamPrewarmer,
     pub metrics: Arc<Metrics>,
 }
 
@@ -45,7 +47,8 @@ impl AppState {
             config.alexa_skill_id.clone(),
             config.alexa_timestamp_tolerance_secs,
         )?);
-        Self::with_dependencies(config, store, youtube, verifier)
+        let prewarmer = StreamPrewarmer::new(config.yt_dlp_bin.clone());
+        Self::build_with_prewarmer(config, store, youtube, verifier, prewarmer)
     }
 
     pub fn with_dependencies(
@@ -53,6 +56,22 @@ impl AppState {
         store: PlaybackStore,
         youtube: Arc<dyn YouTubeProvider>,
         verifier: Arc<AlexaVerifier>,
+    ) -> Result<Self, AppError> {
+        Self::build_with_prewarmer(
+            config,
+            store,
+            youtube,
+            verifier,
+            StreamPrewarmer::disabled(),
+        )
+    }
+
+    fn build_with_prewarmer(
+        config: Config,
+        store: PlaybackStore,
+        youtube: Arc<dyn YouTubeProvider>,
+        verifier: Arc<AlexaVerifier>,
+        prewarmer: StreamPrewarmer,
     ) -> Result<Self, AppError> {
         let signer = StreamTokenSigner::new(
             config.stream_signing_secret.as_bytes().to_vec(),
@@ -64,19 +83,25 @@ impl AppState {
             &config.yt_search_region,
             config.yt_search_candidates,
         );
-        let music = Arc::new(MusicModule::with_search_defaults(
-            store.clone(),
-            youtube.clone(),
-            signer.clone(),
-            config.public_base_url.clone(),
-            config.max_consecutive_failures,
-            search_defaults,
-        ));
+        let pw_for_hook = prewarmer.clone();
+        let music = Arc::new(
+            MusicModule::with_search_defaults(
+                store.clone(),
+                youtube.clone(),
+                signer.clone(),
+                config.public_base_url.clone(),
+                config.max_consecutive_failures,
+                search_defaults,
+            )
+            .with_autoplay(config.autoplay_enabled, config.autoplay_queue_size)
+            .with_prefetch_hook(Arc::new(move |vid| pw_for_hook.prewarm(vid))),
+        );
         let mut registry = ModuleRegistry::new(config.default_locale.clone());
         registry.register(music);
 
         let http_client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .connect_timeout(std::time::Duration::from_secs(4))
             .timeout(config.stream_upstream_timeout)
             .build()
             .map_err(|e| AppError::internal(format!("failed to build stream http client: {e}")))?;
@@ -90,6 +115,7 @@ impl AppState {
             verifier,
             registry: Arc::new(registry),
             http_client,
+            prewarmer,
             metrics: Arc::new(Metrics::new()),
         })
     }

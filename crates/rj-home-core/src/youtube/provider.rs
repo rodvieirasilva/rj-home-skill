@@ -15,6 +15,7 @@ use crate::error::AppError;
 use crate::observability::scrub_url;
 use crate::playback::Track;
 use crate::stream::is_valid_video_id;
+use crate::youtube::innertube::InnerTubeClient;
 use crate::youtube::models::{ResolvedStream, SearchOutcome};
 use crate::youtube::search::{normalize_voice_query, rank_music_candidates, SearchOptions};
 
@@ -30,11 +31,21 @@ pub trait YouTubeProvider: Send + Sync {
     ) -> Result<SearchOutcome, AppError> {
         self.search(query, limit).await
     }
+    /// Fetch YouTube's official Radio Mix (`list=RD<video_id>`) tracks for continuous autoplay.
+    async fn related_tracks(
+        &self,
+        _seed_video_id: &str,
+        _limit: usize,
+        _options: &SearchOptions,
+    ) -> Result<Vec<Track>, AppError> {
+        Ok(vec![])
+    }
     async fn resolve_stream(&self, video_id: &str) -> Result<ResolvedStream, AppError>;
     async fn check_available(&self) -> Result<String, AppError>;
 }
 
-/// Production YouTube adapter backed by `yt-dlp` subprocesses with bounded TTL cache & single-flight coalescing.
+/// Production YouTube adapter backed by fast InnerTube HTTP/2 search + `yt-dlp` fallback/streaming,
+/// with bounded TTL cache & single-flight coalescing.
 pub struct YtDlpProvider {
     yt_dlp_bin: String,
     search_timeout: Duration,
@@ -42,6 +53,7 @@ pub struct YtDlpProvider {
     cache_ttl: Duration,
     cache_max_entries: usize,
     default_search: SearchOptions,
+    innertube: Option<InnerTubeClient>,
     cache: Mutex<HashMap<String, ResolvedStream>>,
     in_flight: Mutex<HashMap<String, Arc<Notify>>>,
 }
@@ -72,13 +84,23 @@ impl YtDlpProvider {
         cache_max_entries: usize,
         default_search: SearchOptions,
     ) -> Self {
+        let bin = yt_dlp_bin.into();
+        // Only enable direct InnerTube HTTP/2 acceleration when running against the real yt-dlp binary
+        // (keeps deterministic tests using fake-yt-dlp.sh completely offline).
+        let use_innertube = bin == "yt-dlp" || bin.ends_with("/yt-dlp");
+        let innertube = if use_innertube {
+            InnerTubeClient::new().ok()
+        } else {
+            None
+        };
         Self {
-            yt_dlp_bin: yt_dlp_bin.into(),
+            yt_dlp_bin: bin,
             search_timeout,
             resolve_timeout,
             cache_ttl,
             cache_max_entries: cache_max_entries.max(8),
             default_search,
+            innertube,
             cache: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashMap::new()),
         }
@@ -121,6 +143,7 @@ impl YtDlpProvider {
             "--no-playlist".to_string(),
             "--no-warnings".to_string(),
             "--quiet".to_string(),
+            "--force-ipv4".to_string(),
             "-f".to_string(),
             "bestaudio[ext=m4a]/140/bestaudio[ext=mp3]/bestaudio".to_string(),
             "--dump-single-json".to_string(),
@@ -190,6 +213,41 @@ impl YouTubeProvider for YtDlpProvider {
             capped.max(options.candidate_count.clamp(1, 10))
         };
 
+        // Fast path: direct Rust HTTP/2 InnerTube search (~300-500ms vs ~2.5s yt-dlp subprocess).
+        if !is_url && !is_video_id {
+            if let Some(ref client) = self.innertube {
+                match client.search(&normalized, fetch_count, options).await {
+                    Ok(tracks) if !tracks.is_empty() => {
+                        debug!(
+                            raw_query = trimmed,
+                            normalized_query = %normalized,
+                            lang = %options.lang,
+                            region = %options.region,
+                            count = tracks.len(),
+                            "searching YouTube via InnerTube fast path"
+                        );
+                        return Ok(SearchOutcome {
+                            tracks: rank_music_candidates(&normalized, tracks),
+                            is_playlist: false,
+                        });
+                    }
+                    Ok(_) => {
+                        debug!(
+                            query = %normalized,
+                            "InnerTube returned 0 tracks; falling back to yt-dlp"
+                        );
+                    }
+                    Err(err) => {
+                        warn!(
+                            query = %normalized,
+                            error = %err,
+                            "InnerTube search failed; falling back to yt-dlp"
+                        );
+                    }
+                }
+            }
+        }
+
         let target = if is_url {
             normalized.clone()
         } else if is_video_id {
@@ -236,6 +294,65 @@ impl YouTubeProvider for YtDlpProvider {
             outcome.tracks = rank_music_candidates(&normalized, outcome.tracks);
         }
         Ok(outcome)
+    }
+
+    async fn related_tracks(
+        &self,
+        seed_video_id: &str,
+        limit: usize,
+        options: &SearchOptions,
+    ) -> Result<Vec<Track>, AppError> {
+        if !is_valid_video_id(seed_video_id) {
+            return Ok(vec![]);
+        }
+        let capped = limit.clamp(1, 20);
+
+        if let Some(ref client) = self.innertube {
+            match client.radio_mix(seed_video_id, capped, options).await {
+                Ok(tracks) if !tracks.is_empty() => {
+                    debug!(
+                        seed_video_id,
+                        count = tracks.len(),
+                        "fetched YouTube Radio Mix via InnerTube"
+                    );
+                    return Ok(tracks);
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    warn!(
+                        seed_video_id,
+                        error = %err,
+                        "InnerTube radio mix failed; falling back to yt-dlp"
+                    );
+                }
+            }
+        }
+
+        let mix_url =
+            format!("https://www.youtube.com/watch?v={seed_video_id}&list=RD{seed_video_id}");
+        let args = vec![
+            "--flat-playlist".to_string(),
+            "--no-warnings".to_string(),
+            "--quiet".to_string(),
+            "--playlist-end".to_string(),
+            (capped + 1).to_string(),
+            "--extractor-args".to_string(),
+            format!("youtube:lang={}", options.lang),
+            "--add-headers".to_string(),
+            format!("Accept-Language:{}", options.accept_language_header()),
+            "--xff".to_string(),
+            options.region.clone(),
+            "--dump-single-json".to_string(),
+            mix_url,
+        ];
+        let raw = self.run_yt_dlp(&args, self.search_timeout).await?;
+        let outcome = parse_search_json(&raw, true)?;
+        Ok(outcome
+            .tracks
+            .into_iter()
+            .filter(|t| t.video_id != seed_video_id)
+            .take(capped)
+            .collect())
     }
 
     async fn resolve_stream(&self, video_id: &str) -> Result<ResolvedStream, AppError> {
