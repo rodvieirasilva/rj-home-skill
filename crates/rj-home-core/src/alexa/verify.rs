@@ -1,6 +1,7 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD;
@@ -42,23 +43,57 @@ pub trait CertFetcher: Send + Sync {
     async fn fetch_pem(&self, url: &str) -> Result<Vec<u8>, AppError>;
 }
 
-/// Production HTTP certificate fetcher with in-memory caching and strict byte limits.
+/// Production HTTP certificate fetcher with in-memory + disk caching, retry, and strict byte limits.
 pub struct HttpCertFetcher {
     client: reqwest::Client,
     cache: Mutex<HashMap<String, (Vec<u8>, Instant)>>,
+    disk_cache_dir: PathBuf,
 }
 
 impl HttpCertFetcher {
     pub fn new() -> Result<Self, AppError> {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(4))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| AppError::internal(format!("failed to build cert http client: {e}")))?;
         Ok(Self {
             client,
             cache: Mutex::new(HashMap::new()),
+            disk_cache_dir: std::env::temp_dir().join("rj-home-alexa-certs"),
         })
+    }
+
+    fn disk_cache_path(&self, url: &str) -> PathBuf {
+        let safe_name: String = url
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.disk_cache_dir.join(format!("{safe_name}.pem"))
+    }
+
+    fn read_disk_cache(&self, url: &str) -> Option<Vec<u8>> {
+        let path = self.disk_cache_path(url);
+        let meta = std::fs::metadata(&path).ok()?;
+        let modified = meta.modified().ok()?;
+        let age = SystemTime::now().duration_since(modified).ok()?;
+        if age >= CERT_CACHE_TTL || meta.len() > MAX_CERT_CHAIN_BYTES as u64 {
+            return None;
+        }
+        std::fs::read(path).ok()
+    }
+
+    fn write_disk_cache(&self, url: &str, pem: &[u8]) {
+        if std::fs::create_dir_all(&self.disk_cache_dir).is_ok() {
+            let _ = std::fs::write(self.disk_cache_path(url), pem);
+        }
     }
 }
 
@@ -74,29 +109,48 @@ impl CertFetcher for HttpCertFetcher {
             }
         }
 
-        let resp = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| AppError::unauthorized(format!("failed to fetch cert chain: {e}")))?;
-
-        if !resp.status().is_success() {
-            return Err(AppError::unauthorized(format!(
-                "cert chain URL returned status {}",
-                resp.status()
-            )));
+        if let Some(pem) = self.read_disk_cache(url) {
+            let mut guard = self.cache.lock().await;
+            guard.insert(url.to_string(), (pem.clone(), Instant::now()));
+            return Ok(pem);
         }
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| AppError::unauthorized(format!("failed to read cert chain body: {e}")))?;
-        if bytes.len() > MAX_CERT_CHAIN_BYTES {
-            return Err(AppError::unauthorized("cert chain exceeds maximum size"));
+        let mut last_err = None;
+        let mut fetched = None;
+        for attempt in 0..2 {
+            match self.client.get(url).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    let bytes = resp.bytes().await.map_err(|e| {
+                        AppError::unauthorized(format!("failed to read cert chain body: {e}"))
+                    })?;
+                    if bytes.len() > MAX_CERT_CHAIN_BYTES {
+                        return Err(AppError::unauthorized("cert chain exceeds maximum size"));
+                    }
+                    fetched = Some(bytes.to_vec());
+                    break;
+                }
+                Ok(resp) => {
+                    last_err = Some(AppError::unauthorized(format!(
+                        "cert chain URL returned status {}",
+                        resp.status()
+                    )));
+                }
+                Err(e) => {
+                    last_err = Some(AppError::unauthorized(format!(
+                        "failed to fetch cert chain (attempt {}): {e}",
+                        attempt + 1
+                    )));
+                }
+            }
         }
 
-        let vec = bytes.to_vec();
+        let Some(vec) = fetched else {
+            return Err(
+                last_err.unwrap_or_else(|| AppError::unauthorized("failed to fetch cert chain"))
+            );
+        };
+
+        self.write_disk_cache(url, &vec);
         let mut guard = self.cache.lock().await;
         if guard.len() >= 32 {
             guard.clear();
@@ -436,5 +490,21 @@ mod tests {
 
         let future = (now + chrono::Duration::seconds(151)).to_rfc3339();
         assert!(verify_timestamp(Some(&future), now, 150).is_err());
+    }
+
+    #[tokio::test]
+    async fn http_cert_fetcher_reads_and_writes_disk_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fetcher = HttpCertFetcher::new().unwrap();
+        fetcher.disk_cache_dir = dir.path().to_path_buf();
+
+        let url = "https://s3.amazonaws.com/echo.api/echo-api-cert-test-disk.pem";
+        assert!(fetcher.read_disk_cache(url).is_none());
+
+        let fake_pem = b"-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n";
+        fetcher.write_disk_cache(url, fake_pem);
+
+        let loaded = fetcher.fetch_pem(url).await.unwrap();
+        assert_eq!(loaded, fake_pem);
     }
 }

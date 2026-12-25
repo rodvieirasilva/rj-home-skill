@@ -59,7 +59,12 @@ impl ModuleRegistry {
     ) -> Result<AlexaResponseEnvelope, AppError> {
         let req_type = envelope.request.request_type.as_str();
         if req_type == "SessionEndedRequest" || req_type == "System.ExceptionEncountered" {
-            debug!(request_type = req_type, reason = ?envelope.request.reason, "session ended or system exception");
+            info!(
+                request_type = req_type,
+                reason = ?envelope.request.reason,
+                error = ?envelope.request.error,
+                "Alexa session ended or system exception"
+            );
             return Ok(AlexaResponseEnvelope::empty());
         }
 
