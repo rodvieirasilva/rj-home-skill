@@ -1,12 +1,17 @@
+use std::time::Instant;
+
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use rj_home_core::playback::store::DEFAULT_SCOPE;
-use rj_home_core::playback::{PlaybackSnapshot, QueueItem, Track};
-use rj_home_core::youtube::ResolvedStream;
+use rj_home_core::playback::{
+    AuditCandidate, PlaybackSnapshot, QueueItem, SearchAuditEntry, SearchAuditInput, Track,
+};
+use rj_home_core::youtube::{normalize_voice_query, ResolvedStream};
 use rj_home_core::AppError;
 use serde::{Deserialize, Serialize};
+use tracing::info;
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -37,6 +42,16 @@ pub struct SearchQuery {
     pub limit: Option<usize>,
     #[serde(default)]
     pub resolve_stream: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditQuery {
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AuditsResponse {
+    pub audits: Vec<SearchAuditEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,7 +121,22 @@ pub async fn play_now(
         return Err(AppError::validation("query must not be empty").into());
     }
     let scope = resolve_scope(body.scope.as_deref());
+    let started = Instant::now();
     let outcome = state.youtube.search(query, 10).await?;
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    record_api_audit(
+        &state,
+        "api.play",
+        scope,
+        query,
+        &outcome.tracks,
+        if outcome.tracks.is_empty() {
+            "not_found"
+        } else {
+            "queued"
+        },
+        duration_ms,
+    );
     if outcome.tracks.is_empty() {
         return Err(AppError::not_found(format!("no YouTube results for '{query}'")).into());
     }
@@ -173,7 +203,22 @@ pub async fn add_queue(
         return Err(AppError::validation("query must not be empty").into());
     }
     let scope = resolve_scope(body.scope.as_deref());
+    let started = Instant::now();
     let outcome = state.youtube.search(query, 10).await?;
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    record_api_audit(
+        &state,
+        "api.queue",
+        scope,
+        query,
+        &outcome.tracks,
+        if outcome.tracks.is_empty() {
+            "not_found"
+        } else {
+            "queued"
+        },
+        duration_ms,
+    );
     if outcome.tracks.is_empty() {
         return Err(AppError::not_found(format!("no YouTube results for '{query}'")).into());
     }
@@ -241,6 +286,59 @@ pub async fn search_youtube(
             signed_stream_url,
         }),
     ))
+}
+
+pub async fn list_audits(
+    State(state): State<AppState>,
+    Query(params): Query<AuditQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let limit = params.limit.unwrap_or(20).clamp(1, 200);
+    let audits = state.store.list_search_audits(limit)?;
+    Ok((StatusCode::OK, Json(AuditsResponse { audits })))
+}
+
+fn record_api_audit(
+    state: &AppState,
+    intent: &str,
+    scope_id: &str,
+    raw_query: &str,
+    tracks: &[Track],
+    outcome: &str,
+    duration_ms: u64,
+) {
+    let normalized = normalize_voice_query(raw_query);
+    let chosen = tracks.first().cloned();
+    let candidates: Vec<AuditCandidate> = tracks.iter().take(5).map(AuditCandidate::from).collect();
+    info!(
+        source = "api",
+        intent,
+        raw_query,
+        normalized_query = %normalized,
+        outcome,
+        candidate_count = tracks.len(),
+        chosen_video_id = chosen.as_ref().map(|t| t.video_id.as_str()),
+        chosen_title = chosen.as_ref().map(|t| t.title.as_str()),
+        duration_ms,
+        "processed API YouTube search"
+    );
+    let _ = state.store.record_search_audit(&SearchAuditInput {
+        source: "api".to_string(),
+        intent: Some(intent.to_string()),
+        scope_id: scope_id.to_string(),
+        locale: Some(format!(
+            "{}-{}",
+            state.config.yt_search_lang, state.config.yt_search_region
+        )),
+        search_lang: Some(state.config.yt_search_lang.clone()),
+        search_region: Some(state.config.yt_search_region.clone()),
+        raw_query: raw_query.to_string(),
+        normalized_query: normalized,
+        outcome: outcome.to_string(),
+        chosen_track: chosen,
+        candidates,
+        error_message: None,
+        duration_ms,
+    });
 }
 
 fn resolve_scope(raw: Option<&str>) -> &str {

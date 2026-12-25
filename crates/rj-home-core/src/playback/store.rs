@@ -10,6 +10,7 @@ use crate::playback::models::{HistoryEntry, PlaybackSnapshot, PlaybackState, Que
 
 const MIGRATION_0001: &str = include_str!("../../migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("../../migrations/0002_playlists.sql");
+const MIGRATION_0003: &str = include_str!("../../migrations/0003_search_audit.sql");
 
 /// Default shared playback scope used by CLI / single-household playback when device scope isn't overridden.
 pub const DEFAULT_SCOPE: &str = "default";
@@ -71,6 +72,14 @@ impl PlaybackStore {
             params![2_i64, "0002_playlists", Utc::now().to_rfc3339()],
         )
         .map_err(|e| AppError::storage(format!("record migration 0002: {e}")))?;
+
+        conn.execute_batch(MIGRATION_0003)
+            .map_err(|e| AppError::storage(format!("migration 0003: {e}")))?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![3_i64, "0003_search_audit", Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| AppError::storage(format!("record migration 0003: {e}")))?;
         Ok(())
     }
 

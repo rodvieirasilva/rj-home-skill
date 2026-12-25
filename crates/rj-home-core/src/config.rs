@@ -28,6 +28,9 @@ pub struct Config {
     pub ffmpeg_bin: String,
     pub yt_search_timeout: Duration,
     pub yt_resolve_timeout: Duration,
+    pub yt_search_lang: String,
+    pub yt_search_region: String,
+    pub yt_search_candidates: usize,
     pub stream_upstream_timeout: Duration,
     pub stream_cache_ttl: Duration,
     pub stream_cache_max_entries: usize,
@@ -100,9 +103,14 @@ impl Config {
         let database_path = PathBuf::from(get_or(env, "DATABASE_PATH", "./data/rj-home.db"));
         let yt_dlp_bin = get_or(env, "YT_DLP_BIN", "yt-dlp");
         let ffmpeg_bin = get_or(env, "FFMPEG_BIN", "ffmpeg");
-        let yt_search_timeout = Duration::from_secs(parse_u64(env, "YT_SEARCH_TIMEOUT_SECS", 6)?);
+        let yt_search_timeout = Duration::from_secs(parse_u64(env, "YT_SEARCH_TIMEOUT_SECS", 7)?);
         let yt_resolve_timeout =
             Duration::from_secs(parse_u64(env, "YT_RESOLVE_TIMEOUT_SECS", 20)?);
+        let yt_search_lang = get_or(env, "YT_SEARCH_LANG", "pt").to_lowercase();
+        let yt_search_region = get_or(env, "YT_SEARCH_REGION", "BR").to_uppercase();
+        let yt_search_candidates = usize::try_from(parse_u64(env, "YT_SEARCH_CANDIDATES", 5)?)
+            .unwrap_or(5)
+            .clamp(1, 10);
         let stream_upstream_timeout =
             Duration::from_secs(parse_u64(env, "STREAM_UPSTREAM_TIMEOUT_SECS", 30)?);
         let stream_cache_ttl = Duration::from_secs(parse_u64(env, "STREAM_CACHE_TTL_SECS", 1200)?);
@@ -143,6 +151,9 @@ impl Config {
             ffmpeg_bin,
             yt_search_timeout,
             yt_resolve_timeout,
+            yt_search_lang,
+            yt_search_region,
+            yt_search_candidates,
             stream_upstream_timeout,
             stream_cache_ttl,
             stream_cache_max_entries,

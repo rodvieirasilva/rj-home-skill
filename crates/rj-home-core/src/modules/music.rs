@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use async_trait::async_trait;
 use tracing::{info, warn};
@@ -9,9 +10,11 @@ use crate::alexa::{
 };
 use crate::error::AppError;
 use crate::modules::{SkillContext, SkillModule};
-use crate::playback::{store::DEFAULT_SCOPE, PlaybackStore, PlaylistPlayMode, Track};
+use crate::playback::{
+    store::DEFAULT_SCOPE, AuditCandidate, PlaybackStore, PlaylistPlayMode, SearchAuditInput, Track,
+};
 use crate::stream::StreamTokenSigner;
-use crate::youtube::YouTubeProvider;
+use crate::youtube::{normalize_voice_query, SearchOptions, SearchOutcome, YouTubeProvider};
 
 /// Milestone 1 capability: play any music from YouTube via Alexa AudioPlayer + persistent queue.
 pub struct MusicModule {
@@ -20,6 +23,7 @@ pub struct MusicModule {
     signer: StreamTokenSigner,
     public_base_url: String,
     max_consecutive_failures: u32,
+    default_search: SearchOptions,
 }
 
 impl MusicModule {
@@ -30,13 +34,136 @@ impl MusicModule {
         public_base_url: impl Into<String>,
         max_consecutive_failures: u32,
     ) -> Self {
+        Self::with_search_defaults(
+            store,
+            youtube,
+            signer,
+            public_base_url,
+            max_consecutive_failures,
+            SearchOptions::default(),
+        )
+    }
+
+    pub fn with_search_defaults(
+        store: PlaybackStore,
+        youtube: Arc<dyn YouTubeProvider>,
+        signer: StreamTokenSigner,
+        public_base_url: impl Into<String>,
+        max_consecutive_failures: u32,
+        default_search: SearchOptions,
+    ) -> Self {
         Self {
             store,
             youtube,
             signer,
             public_base_url: public_base_url.into().trim_end_matches('/').to_string(),
             max_consecutive_failures,
+            default_search,
         }
+    }
+
+    pub(crate) async fn search_with_audit(
+        &self,
+        intent: &str,
+        scope_id: &str,
+        locale: Option<&str>,
+        raw_query: &str,
+        limit: usize,
+        success_outcome: &str,
+    ) -> Result<SearchOutcome, AppError> {
+        let options = SearchOptions::from_locale(
+            locale,
+            &self.default_search.lang,
+            &self.default_search.region,
+            self.default_search.candidate_count,
+        );
+        let normalized = normalize_voice_query(raw_query);
+        let started = Instant::now();
+        let result = self
+            .youtube
+            .search_with_options(raw_query, limit, &options)
+            .await;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        match &result {
+            Ok(outcome) => {
+                let chosen = outcome.tracks.first().cloned();
+                let candidates: Vec<AuditCandidate> = outcome
+                    .tracks
+                    .iter()
+                    .take(5)
+                    .map(AuditCandidate::from)
+                    .collect();
+                let audit_outcome = if chosen.is_some() {
+                    success_outcome
+                } else {
+                    "not_found"
+                };
+
+                info!(
+                    intent,
+                    locale = %options.locale,
+                    search_lang = %options.lang,
+                    search_region = %options.region,
+                    raw_query,
+                    normalized_query = %normalized,
+                    outcome = audit_outcome,
+                    candidate_count = outcome.tracks.len(),
+                    chosen_video_id = chosen.as_ref().map(|t| t.video_id.as_str()),
+                    chosen_title = chosen.as_ref().map(|t| t.title.as_str()),
+                    chosen_artist = chosen.as_ref().map(|t| t.artist.as_str()),
+                    duration_ms,
+                    "processed Alexa YouTube search"
+                );
+
+                let _ = self.store.record_search_audit(&SearchAuditInput {
+                    source: "alexa".to_string(),
+                    intent: Some(intent.to_string()),
+                    scope_id: scope_id.to_string(),
+                    locale: Some(options.locale),
+                    search_lang: Some(options.lang),
+                    search_region: Some(options.region),
+                    raw_query: raw_query.to_string(),
+                    normalized_query: normalized,
+                    outcome: audit_outcome.to_string(),
+                    chosen_track: chosen,
+                    candidates,
+                    error_message: None,
+                    duration_ms,
+                });
+            }
+            Err(err) => {
+                warn!(
+                    intent,
+                    locale = %options.locale,
+                    search_lang = %options.lang,
+                    search_region = %options.region,
+                    raw_query,
+                    normalized_query = %normalized,
+                    error = %err,
+                    duration_ms,
+                    "YouTube search failed"
+                );
+
+                let _ = self.store.record_search_audit(&SearchAuditInput {
+                    source: "alexa".to_string(),
+                    intent: Some(intent.to_string()),
+                    scope_id: scope_id.to_string(),
+                    locale: Some(options.locale),
+                    search_lang: Some(options.lang),
+                    search_region: Some(options.region),
+                    raw_query: raw_query.to_string(),
+                    normalized_query: normalized,
+                    outcome: "error".to_string(),
+                    chosen_track: None,
+                    candidates: vec![],
+                    error_message: Some(err.to_string()),
+                    duration_ms,
+                });
+            }
+        }
+
+        result
     }
 
     /// Trigger background stream URL prefetch so audio starts immediately when Echo connects.
@@ -151,6 +278,7 @@ impl MusicModule {
     async fn handle_play_music(
         &self,
         scope_id: &str,
+        locale: Option<&str>,
         query: Option<String>,
         speech: LocalizedSpeech,
     ) -> Result<AlexaResponseEnvelope, AppError> {
@@ -184,12 +312,11 @@ impl MusicModule {
         } else {
             1
         };
-        let outcome = match self.youtube.search(&q, limit).await {
-            Ok(o) => o,
-            Err(err) => {
-                warn!(query = %q, error = %err, "YouTube search failed for PlayMusicIntent");
-                return Ok(AlexaResponseEnvelope::speak(speech.get("error"), true));
-            }
+        let Ok(outcome) = self
+            .search_with_audit("PlayMusicIntent", scope_id, locale, &q, limit, "played")
+            .await
+        else {
+            return Ok(AlexaResponseEnvelope::speak(speech.get("error"), true));
         };
 
         let Some((first, rest)) = outcome.tracks.split_first() else {
@@ -216,6 +343,7 @@ impl MusicModule {
     async fn handle_queue_music(
         &self,
         scope_id: &str,
+        locale: Option<&str>,
         query: Option<String>,
         speech: LocalizedSpeech,
     ) -> Result<AlexaResponseEnvelope, AppError> {
@@ -231,7 +359,9 @@ impl MusicModule {
         } else {
             1
         };
-        let outcome = self.youtube.search(&q, limit).await?;
+        let outcome = self
+            .search_with_audit("QueueMusicIntent", scope_id, locale, &q, limit, "queued")
+            .await?;
         if outcome.tracks.is_empty() {
             return Ok(AlexaResponseEnvelope::speak(
                 speech.render("not_found", &[("query", &q)]),
@@ -701,14 +831,18 @@ impl SkillModule for MusicModule {
             .and_then(|c| c.audio_player.as_ref())
             .and_then(|a| a.offset_in_milliseconds);
 
+        let locale = envelope.request.locale.as_deref();
+
         match intent.name.as_str() {
             "PlayMusicIntent" => {
                 let query = intent.slot_value("query");
-                self.handle_play_music(&scope_id, query, speech).await
+                self.handle_play_music(&scope_id, locale, query, speech)
+                    .await
             }
             "QueueMusicIntent" => {
                 let query = intent.slot_value("query");
-                self.handle_queue_music(&scope_id, query, speech).await
+                self.handle_queue_music(&scope_id, locale, query, speech)
+                    .await
             }
             "PlayQueueIntent" => self.handle_play_queue(&scope_id, speech),
             "WhatsPlayingIntent" => self.handle_whats_playing(&scope_id, speech),
@@ -732,7 +866,8 @@ impl SkillModule for MusicModule {
             "AddSongToPlaylistIntent" => {
                 let song = intent.slot_value("song");
                 let name = intent.slot_value("playlist");
-                self.handle_add_song_to_playlist(song, name, speech).await
+                self.handle_add_song_to_playlist(&scope_id, locale, song, name, speech)
+                    .await
             }
             "ListPlaylistsIntent" => self.handle_list_playlists(speech),
             "AMAZON.PauseIntent" => self.handle_pause(&scope_id, ctx_offset, speech),

@@ -53,9 +53,26 @@ pub async fn alexa_webhook(
         .map_or(envelope.request.request_type.as_str(), |i| i.name.as_str());
     state.metrics.inc_alexa_request(metric_label);
 
+    let slots_summary: Vec<String> = envelope.request.intent.as_ref().map_or_default(|intent| {
+        let mut pairs: Vec<String> = intent
+            .slots
+            .iter()
+            .filter_map(|(k, v)| {
+                v.value
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|val| format!("{k}={val:?}"))
+            })
+            .collect();
+        pairs.sort();
+        pairs
+    });
+
     info!(
         request_type = %envelope.request.request_type,
         intent = ?envelope.request.intent.as_ref().map(|i| i.name.as_str()),
+        slots = ?slots_summary,
         locale = ?envelope.request.locale,
         scope_id = %envelope.scope_id(),
         "handling verified Alexa request"

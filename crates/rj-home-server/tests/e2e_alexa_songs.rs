@@ -649,6 +649,7 @@ async fn e2e_alexa_security_verification_and_public_surface_isolation() {
     for path in [
         "/alexa/api/status",
         "/alexa/api/v1/status",
+        "/alexa/api/v1/audits",
         "/alexa/metrics",
         "/alexa/healthz",
     ] {
@@ -957,6 +958,9 @@ async fn e2e_stream_fallbacks_403_yt_dlp_pipe_and_ffmpeg_transcode() {
         ffmpeg_bin: fake_ff.to_string_lossy().into_owned(),
         yt_search_timeout: Duration::from_secs(5),
         yt_resolve_timeout: Duration::from_secs(5),
+        yt_search_lang: "pt".into(),
+        yt_search_region: "BR".into(),
+        yt_search_candidates: 5,
         stream_upstream_timeout: Duration::from_secs(5),
         stream_cache_ttl: Duration::from_mins(5),
         stream_cache_max_entries: 16,
@@ -1187,4 +1191,44 @@ async fn e2e_named_playlists_friday_add_list_and_play_sequential_or_random() {
         .await
         .unwrap();
     assert_eq!(del_pl.status(), 200);
+}
+
+#[tokio::test]
+async fn e2e_voice_search_normalization_and_audit_trail() {
+    let srv = spawn_test_server().await;
+
+    // Signed pt-BR request with leading verb ("tocar ") leaking into the query slot.
+    let payload = build_alexa_intent(
+        "echo-audit",
+        "pt-BR",
+        "PlayMusicIntent",
+        Some("tocar Garota de Ipanema"),
+        None,
+    );
+    let resp = srv.post_signed_alexa(&payload).await;
+    assert_eq!(resp.status(), 200);
+
+    let audits: Value = srv
+        .client
+        .get(format!("{}/api/v1/audits?limit=5", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let rows = audits["audits"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let latest = &rows[0];
+    assert_eq!(latest["source"], "alexa");
+    assert_eq!(latest["intent"], "PlayMusicIntent");
+    assert_eq!(latest["locale"], "pt-BR");
+    assert_eq!(latest["search_lang"], "pt");
+    assert_eq!(latest["search_region"], "BR");
+    assert_eq!(latest["raw_query"], "tocar Garota de Ipanema");
+    assert_eq!(latest["normalized_query"], "Garota de Ipanema");
+    assert_eq!(latest["outcome"], "played");
+    assert!(latest["chosen_video_id"].is_string());
+    assert_eq!(latest["candidates"].as_array().unwrap().len(), 1);
 }

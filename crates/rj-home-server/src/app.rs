@@ -30,6 +30,7 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(routes::api::clear_queue),
         )
         .route("/search", get(routes::api::search_youtube))
+        .route("/audits", get(routes::api::list_audits))
         .route("/playlists", get(routes::playlists::list_playlists))
         .route(
             "/playlists/{name}",

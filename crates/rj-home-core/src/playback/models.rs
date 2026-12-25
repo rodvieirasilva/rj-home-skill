@@ -115,3 +115,72 @@ pub struct PlaylistDetail {
     pub summary: PlaylistSummary,
     pub tracks: Vec<PlaylistTrack>,
 }
+
+/// Compact candidate summary stored inside search audit records for debugging voice/search quality.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditCandidate {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
+}
+
+impl From<&Track> for AuditCandidate {
+    fn from(t: &Track) -> Self {
+        Self {
+            video_id: t.video_id.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            duration_secs: t.duration_secs,
+        }
+    }
+}
+
+/// Input payload for recording a voice/API/CLI search audit event.
+#[derive(Debug, Clone)]
+pub struct SearchAuditInput {
+    pub source: String,
+    pub intent: Option<String>,
+    pub scope_id: String,
+    pub locale: Option<String>,
+    pub search_lang: Option<String>,
+    pub search_region: Option<String>,
+    pub raw_query: String,
+    pub normalized_query: String,
+    pub outcome: String,
+    pub chosen_track: Option<Track>,
+    pub candidates: Vec<AuditCandidate>,
+    pub error_message: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// Persisted audit record showing what was requested, how it was normalized, what YouTube returned, and what played.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SearchAuditEntry {
+    pub id: i64,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    pub scope_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_region: Option<String>,
+    pub raw_query: String,
+    pub normalized_query: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_video_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_artist: Option<String>,
+    pub candidates: Vec<AuditCandidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+    pub duration_ms: u64,
+    pub created_at: String,
+}

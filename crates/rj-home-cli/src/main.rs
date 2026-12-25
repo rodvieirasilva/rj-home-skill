@@ -7,8 +7,8 @@ use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
 use rj_home_cli::client::ApiClient;
 use rj_home_cli::format::{
-    format_playlist_detail_human, format_playlists_human, format_queue_human, format_search_human,
-    format_status_human, render_structured, OutputFormat,
+    format_audits_human, format_playlist_detail_human, format_playlists_human, format_queue_human,
+    format_search_human, format_status_human, render_structured, OutputFormat,
 };
 use rj_home_cli::mcp::run_stdio_mcp;
 use rj_home_core::config::LogFormat;
@@ -122,6 +122,15 @@ enum Commands {
         /// Also resolve M4A/AAC stream URL and generate signed proxy link
         #[arg(long)]
         resolve_stream: bool,
+    },
+    /// Show recent voice/API search audit logs (exact transcribed text, normalized query, candidates, and match)
+    Audits {
+        /// Number of recent audit records to show
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Include top YouTube candidates considered for each search
+        #[arg(long)]
+        candidates: bool,
     },
     /// Print build version, commit SHA, and UTC build timestamp
     Version,
@@ -491,6 +500,14 @@ async fn run(
             let client = ApiClient::new(api_url, Duration::from_secs(timeout_secs))?;
             let resp = client.search(&query, limit, resolve_stream).await?;
             let rendered = render_structured(format, &resp, || format_search_human(&resp))?;
+            println!("{rendered}");
+            Ok(())
+        }
+        Commands::Audits { limit, candidates } => {
+            let client = ApiClient::new(api_url, Duration::from_secs(timeout_secs))?;
+            let resp = client.audits(limit).await?;
+            let rendered =
+                render_structured(format, &resp, || format_audits_human(&resp, candidates))?;
             println!("{rendered}");
             Ok(())
         }

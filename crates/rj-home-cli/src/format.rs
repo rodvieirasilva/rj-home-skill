@@ -166,6 +166,60 @@ pub fn format_playlist_detail_human(val: &Value) -> String {
     lines.join("\n")
 }
 
+pub fn format_audits_human(val: &Value, show_candidates: bool) -> String {
+    let audits = val["audits"].as_array().map_or(&[][..], Vec::as_slice);
+    if audits.is_empty() {
+        return "No search audit records yet.".to_string();
+    }
+    let mut lines = vec![format!("Search Audits ({} recent):", audits.len())];
+    for entry in audits {
+        let id = entry["id"].as_i64().unwrap_or(0);
+        let ts = entry["created_at"].as_str().unwrap_or("?");
+        let src = entry["source"].as_str().unwrap_or("?");
+        let intent = entry["intent"].as_str().unwrap_or("-");
+        let locale = entry["locale"].as_str().unwrap_or("-");
+        let raw = entry["raw_query"].as_str().unwrap_or("");
+        let norm = entry["normalized_query"].as_str().unwrap_or("");
+        let outcome = entry["outcome"].as_str().unwrap_or("?");
+        let ms = entry["duration_ms"].as_u64().unwrap_or(0);
+
+        let query_part = if raw == norm {
+            format!("\"{raw}\"")
+        } else {
+            format!("\"{raw}\" -> \"{norm}\"")
+        };
+        let result_part = if let Some(title) = entry["chosen_title"].as_str() {
+            let artist = entry["chosen_artist"].as_str().unwrap_or("?");
+            let vid = entry["chosen_video_id"].as_str().unwrap_or("?");
+            format!("{title} — {artist} [{vid}]")
+        } else if let Some(err) = entry["error_message"].as_str() {
+            format!("ERROR: {err}")
+        } else {
+            "(no match)".to_string()
+        };
+
+        lines.push(format!(
+            "  #{id} [{ts}] {src}/{intent} ({locale}, {ms}ms, {outcome})\n     query:  {query_part}\n     result: {result_part}"
+        ));
+
+        if show_candidates {
+            let cands = entry["candidates"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            for (idx, c) in cands.iter().enumerate() {
+                lines.push(format!(
+                    "       cand {}: {} — {} [{}]",
+                    idx + 1,
+                    c["title"].as_str().unwrap_or("?"),
+                    c["artist"].as_str().unwrap_or("?"),
+                    c["video_id"].as_str().unwrap_or("?")
+                ));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

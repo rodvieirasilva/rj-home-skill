@@ -101,6 +101,11 @@ impl ApiClient {
         .await
     }
 
+    pub async fn audits(&self, limit: usize) -> Result<Value> {
+        self.get_json("/api/v1/audits", &[("limit", limit.to_string())])
+            .await
+    }
+
     pub async fn playlist_list(&self) -> Result<Value> {
         self.get_json("/api/v1/playlists", &[]).await
     }

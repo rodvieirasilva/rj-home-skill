@@ -4,7 +4,7 @@ use rj_home_core::alexa::AlexaVerifier;
 use rj_home_core::modules::{music::MusicModule, ModuleRegistry};
 use rj_home_core::playback::PlaybackStore;
 use rj_home_core::stream::StreamTokenSigner;
-use rj_home_core::youtube::{YouTubeProvider, YtDlpProvider};
+use rj_home_core::youtube::{SearchOptions, YouTubeProvider, YtDlpProvider};
 use rj_home_core::{AppError, BuildInfo, Config};
 
 use crate::metrics::Metrics;
@@ -26,12 +26,19 @@ pub struct AppState {
 impl AppState {
     pub fn from_config(config: Config) -> Result<Self, AppError> {
         let store = PlaybackStore::open(&config.database_path)?;
-        let youtube: Arc<dyn YouTubeProvider> = Arc::new(YtDlpProvider::new(
+        let search_defaults = SearchOptions::from_locale(
+            None,
+            &config.yt_search_lang,
+            &config.yt_search_region,
+            config.yt_search_candidates,
+        );
+        let youtube: Arc<dyn YouTubeProvider> = Arc::new(YtDlpProvider::with_search_defaults(
             config.yt_dlp_bin.clone(),
             config.yt_search_timeout,
             config.yt_resolve_timeout,
             config.stream_cache_ttl,
             config.stream_cache_max_entries,
+            search_defaults,
         ));
         let verifier = Arc::new(AlexaVerifier::production(
             config.alexa_verify_requests,
@@ -51,12 +58,19 @@ impl AppState {
             config.stream_signing_secret.as_bytes().to_vec(),
             config.stream_token_ttl_secs,
         );
-        let music = Arc::new(MusicModule::new(
+        let search_defaults = SearchOptions::from_locale(
+            None,
+            &config.yt_search_lang,
+            &config.yt_search_region,
+            config.yt_search_candidates,
+        );
+        let music = Arc::new(MusicModule::with_search_defaults(
             store.clone(),
             youtube.clone(),
             signer.clone(),
             config.public_base_url.clone(),
             config.max_consecutive_failures,
+            search_defaults,
         ));
         let mut registry = ModuleRegistry::new(config.default_locale.clone());
         registry.register(music);

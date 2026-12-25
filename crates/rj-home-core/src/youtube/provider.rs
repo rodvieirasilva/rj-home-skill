@@ -16,11 +16,20 @@ use crate::observability::scrub_url;
 use crate::playback::Track;
 use crate::stream::is_valid_video_id;
 use crate::youtube::models::{ResolvedStream, SearchOutcome};
+use crate::youtube::search::{normalize_voice_query, rank_music_candidates, SearchOptions};
 
 /// Port/trait for searching YouTube and resolving playable audio streams.
 #[async_trait]
 pub trait YouTubeProvider: Send + Sync {
     async fn search(&self, query: &str, limit: usize) -> Result<SearchOutcome, AppError>;
+    async fn search_with_options(
+        &self,
+        query: &str,
+        limit: usize,
+        _options: &SearchOptions,
+    ) -> Result<SearchOutcome, AppError> {
+        self.search(query, limit).await
+    }
     async fn resolve_stream(&self, video_id: &str) -> Result<ResolvedStream, AppError>;
     async fn check_available(&self) -> Result<String, AppError>;
 }
@@ -32,6 +41,7 @@ pub struct YtDlpProvider {
     resolve_timeout: Duration,
     cache_ttl: Duration,
     cache_max_entries: usize,
+    default_search: SearchOptions,
     cache: Mutex<HashMap<String, ResolvedStream>>,
     in_flight: Mutex<HashMap<String, Arc<Notify>>>,
 }
@@ -44,12 +54,31 @@ impl YtDlpProvider {
         cache_ttl: Duration,
         cache_max_entries: usize,
     ) -> Self {
+        Self::with_search_defaults(
+            yt_dlp_bin,
+            search_timeout,
+            resolve_timeout,
+            cache_ttl,
+            cache_max_entries,
+            SearchOptions::default(),
+        )
+    }
+
+    pub fn with_search_defaults(
+        yt_dlp_bin: impl Into<String>,
+        search_timeout: Duration,
+        resolve_timeout: Duration,
+        cache_ttl: Duration,
+        cache_max_entries: usize,
+        default_search: SearchOptions,
+    ) -> Self {
         Self {
             yt_dlp_bin: yt_dlp_bin.into(),
             search_timeout,
             resolve_timeout,
             cache_ttl,
             cache_max_entries: cache_max_entries.max(8),
+            default_search,
             cache: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashMap::new()),
         }
@@ -132,6 +161,16 @@ impl YtDlpProvider {
 #[async_trait]
 impl YouTubeProvider for YtDlpProvider {
     async fn search(&self, query: &str, limit: usize) -> Result<SearchOutcome, AppError> {
+        self.search_with_options(query, limit, &self.default_search)
+            .await
+    }
+
+    async fn search_with_options(
+        &self,
+        query: &str,
+        limit: usize,
+        options: &SearchOptions,
+    ) -> Result<SearchOutcome, AppError> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Err(AppError::validation("search query cannot be empty"));
@@ -139,12 +178,24 @@ impl YouTubeProvider for YtDlpProvider {
         let capped = limit.clamp(1, 25);
 
         let is_url = trimmed.starts_with("http://") || trimmed.starts_with("https://");
-        let target = if is_url {
+        let is_video_id = is_valid_video_id(trimmed);
+        let normalized = if is_url || is_video_id {
             trimmed.to_string()
-        } else if is_valid_video_id(trimmed) {
-            format!("https://www.youtube.com/watch?v={trimmed}")
         } else {
-            format!("ytsearch{capped}:{trimmed}")
+            normalize_voice_query(trimmed)
+        };
+        let fetch_count = if is_url || is_video_id {
+            capped
+        } else {
+            capped.max(options.candidate_count.clamp(1, 10))
+        };
+
+        let target = if is_url {
+            normalized.clone()
+        } else if is_video_id {
+            format!("https://www.youtube.com/watch?v={normalized}")
+        } else {
+            format!("ytsearch{fetch_count}:{normalized}")
         };
 
         let mut args = vec![
@@ -153,15 +204,38 @@ impl YouTubeProvider for YtDlpProvider {
             "--quiet".to_string(),
             "--dump-single-json".to_string(),
         ];
+        if !is_url && !is_video_id {
+            args.push("--extractor-args".to_string());
+            args.push(format!("youtube:lang={}", options.lang));
+            args.push("--add-headers".to_string());
+            args.push(format!(
+                "Accept-Language:{}",
+                options.accept_language_header()
+            ));
+            args.push("--xff".to_string());
+            args.push(options.region.clone());
+        }
         if is_url {
             args.push("--playlist-end".to_string());
             args.push(capped.to_string());
         }
         args.push(target);
 
-        debug!(query = trimmed, is_url, "searching YouTube via yt-dlp");
+        debug!(
+            raw_query = trimmed,
+            normalized_query = %normalized,
+            lang = %options.lang,
+            region = %options.region,
+            fetch_count,
+            is_url,
+            "searching YouTube via yt-dlp"
+        );
         let raw = self.run_yt_dlp(&args, self.search_timeout).await?;
-        parse_search_json(&raw, is_url)
+        let mut outcome = parse_search_json(&raw, is_url)?;
+        if !is_url && !is_video_id {
+            outcome.tracks = rank_music_candidates(&normalized, outcome.tracks);
+        }
+        Ok(outcome)
     }
 
     async fn resolve_stream(&self, video_id: &str) -> Result<ResolvedStream, AppError> {

@@ -88,6 +88,9 @@ async fn spawn_api_server() -> String {
         ffmpeg_bin: "ffmpeg".into(),
         yt_search_timeout: Duration::from_secs(6),
         yt_resolve_timeout: Duration::from_secs(15),
+        yt_search_lang: "pt".into(),
+        yt_search_region: "BR".into(),
+        yt_search_candidates: 5,
         stream_upstream_timeout: Duration::from_secs(15),
         stream_cache_ttl: Duration::from_mins(10),
         stream_cache_max_entries: 32,
@@ -248,6 +251,23 @@ async fn e2e_cli_commands_against_running_http_server() {
         .unwrap();
     assert!(status_yaml.status.success());
     assert!(String::from_utf8_lossy(&status_yaml.stdout).contains("scope_id"));
+
+    let audits_json = Command::new(bin)
+        .args(["--api-url", &base_url, "audits", "--limit", "5", "--json"])
+        .output()
+        .unwrap();
+    assert!(audits_json.status.success());
+    let audits_val: Value = serde_json::from_slice(&audits_json.stdout).unwrap();
+    assert!(audits_val["audits"].as_array().unwrap().len() >= 2);
+
+    let audits_txt = Command::new(bin)
+        .args(["--api-url", &base_url, "audits", "--candidates"])
+        .output()
+        .unwrap();
+    assert!(audits_txt.status.success());
+    let audits_str = String::from_utf8_lossy(&audits_txt.stdout);
+    assert!(audits_str.contains("Get Lucky"));
+    assert!(audits_str.contains("cand 1:"));
 
     // 5. queue clear
     let clear = Command::new(bin)

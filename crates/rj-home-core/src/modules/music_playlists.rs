@@ -94,6 +94,8 @@ impl MusicModule {
 
     pub(crate) async fn handle_add_song_to_playlist(
         &self,
+        scope_id: &str,
+        locale: Option<&str>,
         song_query: Option<String>,
         playlist_name: Option<String>,
         speech: LocalizedSpeech,
@@ -111,7 +113,17 @@ impl MusicModule {
             ));
         };
 
-        let Ok(outcome) = self.youtube.search(&song, 1).await else {
+        let Ok(outcome) = self
+            .search_with_audit(
+                "AddSongToPlaylistIntent",
+                scope_id,
+                locale,
+                &song,
+                1,
+                "added_to_playlist",
+            )
+            .await
+        else {
             return Ok(AlexaResponseEnvelope::speak(speech.get("error"), true));
         };
         let Some(track) = outcome.tracks.first() else {
