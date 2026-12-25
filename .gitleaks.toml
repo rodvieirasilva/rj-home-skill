@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore Rust build outputs and local logs"
+paths = [
+    '''^target/''',
+    '''^\.build/''',
+]

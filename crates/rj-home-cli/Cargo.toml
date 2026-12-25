@@ -1,0 +1,37 @@
+[package]
+name = "rj-home-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rj-home"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+reqwest.workspace = true
+rj-home-core = { path = "../rj-home-core" }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+predicates.workspace = true
+rj-home-server = { path = "../rj-home-server" }
+tempfile.workspace = true

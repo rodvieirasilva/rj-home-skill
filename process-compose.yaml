@@ -1,0 +1,56 @@
+# process-compose configuration for running rj-home-skill on asus (192.168.15.8:8787)
+# Start headless:   mise run up   (or process-compose up -t=false -p 9087)
+# Attach TUI:       mise run attach
+# Check processes:  mise run ps
+version: "0.5"
+
+log_location: .build/logs/process-compose.log
+log_level: info
+log_length: 1000
+
+processes:
+  rj-home-migrate:
+    command: |
+      set -a
+      [ -f "$HOME/.config/rj-home-skill/env" ] && . "$HOME/.config/rj-home-skill/env"
+      [ -f ./.env ] && . ./.env
+      set +a
+      exec "$HOME/.local/bin/rj-home-server" --migrate-only
+    availability:
+      restart: "no"
+
+  rj-home-server:
+    command: |
+      set -a
+      [ -f "$HOME/.config/rj-home-skill/env" ] && . "$HOME/.config/rj-home-skill/env"
+      [ -f ./.env ] && . ./.env
+      set +a
+      exec "$HOME/.local/bin/rj-home-server"
+    depends_on:
+      rj-home-migrate:
+        condition: process_completed_successfully
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8787
+        path: /healthz
+      initial_delay_seconds: 1
+      period_seconds: 5
+      timeout_seconds: 2
+      failure_threshold: 10
+    liveness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8787
+        path: /healthz
+      initial_delay_seconds: 5
+      period_seconds: 15
+      timeout_seconds: 2
+      failure_threshold: 3
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 10
+    shutdown:
+      signal: 15
+      timeout_seconds: 10

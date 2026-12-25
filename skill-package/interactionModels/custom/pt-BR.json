@@ -1,0 +1,256 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "casa romeu",
+      "intents": [
+        {
+          "name": "PlayMusicIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "escolher música",
+            "escolher uma música",
+            "tocar música",
+            "tocar uma música",
+            "ouvir música",
+            "pedir música",
+            "colocar música",
+            "tocar {query}",
+            "toca {query}",
+            "toque {query}",
+            "para tocar {query}",
+            "pra tocar {query}",
+            "tocar a música {query}",
+            "para tocar a música {query}",
+            "tocar {query} no youtube",
+            "ouvir {query}",
+            "ouve {query}",
+            "quero ouvir {query}",
+            "para ouvir {query}",
+            "pra ouvir {query}",
+            "escutar {query}",
+            "quero escutar {query}",
+            "para escutar {query}",
+            "bota {query}",
+            "botar {query}",
+            "para botar {query}",
+            "pra botar {query}",
+            "põe {query}",
+            "pôr {query}",
+            "para pôr {query}",
+            "colocar {query}",
+            "coloca {query}",
+            "coloque {query}",
+            "para colocar {query}",
+            "pra colocar {query}",
+            "solta {query}",
+            "soltar {query}",
+            "manda {query}",
+            "mandar {query}"
+          ]
+        },
+        {
+          "name": "QueueMusicIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "adicionar {query} na fila",
+            "para adicionar {query} na fila",
+            "adicione {query} na fila",
+            "colocar {query} na fila",
+            "para colocar {query} na fila",
+            "coloque {query} na próxima"
+          ]
+        },
+        {
+          "name": "PlayQueueIntent",
+          "slots": [],
+          "samples": [
+            "tocar minha fila",
+            "para tocar minha fila",
+            "toque minha fila",
+            "tocar a fila",
+            "continuar minha fila"
+          ]
+        },
+        {
+          "name": "PlayPlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "tocar playlist {playlist}",
+            "toca playlist {playlist}",
+            "tocar a playlist {playlist}",
+            "para tocar playlist {playlist}",
+            "para tocar a playlist {playlist}",
+            "tocar minha playlist {playlist}",
+            "tocar playlist {playlist} em ordem",
+            "tocar playlist {playlist} na ordem",
+            "tocar playlist {playlist} sequencial",
+            "para tocar playlist {playlist} em ordem",
+            "para tocar playlist {playlist} sequencial"
+          ]
+        },
+        {
+          "name": "ShufflePlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "tocar playlist {playlist} aleatório",
+            "tocar playlist {playlist} aleatória",
+            "tocar a playlist {playlist} no aleatório",
+            "para tocar playlist {playlist} aleatório",
+            "para tocar playlist {playlist} no aleatório",
+            "embaralhar playlist {playlist}",
+            "embaralhar a playlist {playlist}",
+            "tocar aleatório a playlist {playlist}",
+            "tocar aleatório playlist {playlist}",
+            "tocar random playlist {playlist}"
+          ]
+        },
+        {
+          "name": "AddCurrentToPlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "adicionar essa música na playlist {playlist}",
+            "salvar essa música na playlist {playlist}",
+            "colocar essa música na playlist {playlist}",
+            "adicionar na playlist {playlist}",
+            "salvar na playlist {playlist}",
+            "para adicionar essa música na playlist {playlist}"
+          ]
+        },
+        {
+          "name": "AddSongToPlaylistIntent",
+          "slots": [
+            {
+              "name": "song",
+              "type": "SongQuery"
+            },
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "adicionar {song} na playlist {playlist}",
+            "para adicionar {song} na playlist {playlist}",
+            "colocar {song} na playlist {playlist}",
+            "salvar {song} na playlist {playlist}"
+          ]
+        },
+        {
+          "name": "ListPlaylistsIntent",
+          "slots": [],
+          "samples": [
+            "listar minhas playlists",
+            "quais são minhas playlists",
+            "minhas playlists"
+          ]
+        },
+        {
+          "name": "WhatsPlayingIntent",
+          "slots": [],
+          "samples": [
+            "o que está tocando",
+            "que música é essa",
+            "qual música está tocando",
+            "quem canta essa música"
+          ]
+        },
+        { "name": "AMAZON.PauseIntent", "samples": [] },
+        { "name": "AMAZON.ResumeIntent", "samples": [] },
+        { "name": "AMAZON.NextIntent", "samples": [] },
+        { "name": "AMAZON.PreviousIntent", "samples": [] },
+        { "name": "AMAZON.StartOverIntent", "samples": [] },
+        { "name": "AMAZON.LoopOnIntent", "samples": [] },
+        { "name": "AMAZON.LoopOffIntent", "samples": [] },
+        { "name": "AMAZON.ShuffleOnIntent", "samples": [] },
+        { "name": "AMAZON.ShuffleOffIntent", "samples": [] },
+        { "name": "AMAZON.StopIntent", "samples": [] },
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        { "name": "AMAZON.FallbackIntent", "samples": [] }
+      ],
+      "types": [
+        {
+          "name": "PlaylistName",
+          "values": [
+            { "name": { "value": "Friday" } },
+            { "name": { "value": "Sexta" } },
+            { "name": { "value": "Favoritas" } },
+            { "name": { "value": "Rock" } },
+            { "name": { "value": "MPB" } },
+            { "name": { "value": "Festa" } },
+            { "name": { "value": "Treino" } },
+            { "name": { "value": "Relaxar" } }
+          ]
+        },
+        {
+          "name": "SongQuery",
+          "values": [
+            { "name": { "value": "Friday I'm in Love" } },
+            { "name": { "value": "The Cure Friday I'm in Love" } },
+            { "name": { "value": "Garota de Ipanema" } },
+            { "name": { "value": "Evidências" } },
+            { "name": { "value": "Bohemian Rhapsody" } },
+            { "name": { "value": "Daft Punk Get Lucky" } },
+            { "name": { "value": "Tempo Perdido Legião Urbana" } }
+          ]
+        }
+      ]
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "PlayMusicIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.PlayMusicIntent.query"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "prompts": [
+      {
+        "id": "Elicit.Slot.PlayMusicIntent.query",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "Qual música?"
+          }
+        ]
+      }
+    ]
+  }
+}

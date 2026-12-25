@@ -1,0 +1,224 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "romeu home",
+      "intents": [
+        {
+          "name": "PlayMusicIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "pick a song",
+            "play a song",
+            "play music",
+            "choose a song",
+            "play {query}",
+            "to play {query}",
+            "play the song {query}",
+            "play music {query}",
+            "play {query} from youtube",
+            "play {query} on youtube",
+            "put on {query}",
+            "listen to {query}",
+            "start playing {query}"
+          ]
+        },
+        {
+          "name": "QueueMusicIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "queue {query}",
+            "to queue {query}",
+            "add {query} to my queue",
+            "to add {query} to my queue",
+            "add {query} to the queue",
+            "play {query} next"
+          ]
+        },
+        {
+          "name": "PlayQueueIntent",
+          "slots": [],
+          "samples": [
+            "play my queue",
+            "to play my queue",
+            "play the queue",
+            "start my queue",
+            "continue my queue"
+          ]
+        },
+        {
+          "name": "PlayPlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "play playlist {playlist}",
+            "to play playlist {playlist}",
+            "play my {playlist} playlist",
+            "play playlist {playlist} sequentially",
+            "play playlist {playlist} in order",
+            "to play playlist {playlist} sequentially",
+            "to play playlist {playlist} in order"
+          ]
+        },
+        {
+          "name": "ShufflePlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "shuffle playlist {playlist}",
+            "to shuffle playlist {playlist}",
+            "shuffle my {playlist} playlist",
+            "play playlist {playlist} randomly",
+            "play playlist {playlist} on shuffle",
+            "play random playlist {playlist}",
+            "to play playlist {playlist} randomly"
+          ]
+        },
+        {
+          "name": "AddCurrentToPlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "add this song to playlist {playlist}",
+            "add current song to playlist {playlist}",
+            "save this song to playlist {playlist}",
+            "add to playlist {playlist}",
+            "save to playlist {playlist}",
+            "to add this song to playlist {playlist}"
+          ]
+        },
+        {
+          "name": "AddSongToPlaylistIntent",
+          "slots": [
+            {
+              "name": "song",
+              "type": "SongQuery"
+            },
+            {
+              "name": "playlist",
+              "type": "PlaylistName"
+            }
+          ],
+          "samples": [
+            "add {song} to playlist {playlist}",
+            "to add {song} to playlist {playlist}",
+            "put {song} in playlist {playlist}",
+            "save {song} to playlist {playlist}"
+          ]
+        },
+        {
+          "name": "ListPlaylistsIntent",
+          "slots": [],
+          "samples": [
+            "list my playlists",
+            "what are my playlists",
+            "my playlists"
+          ]
+        },
+        {
+          "name": "WhatsPlayingIntent",
+          "slots": [],
+          "samples": [
+            "what is playing",
+            "what's playing",
+            "what song is this",
+            "who sings this",
+            "current track"
+          ]
+        },
+        { "name": "AMAZON.PauseIntent", "samples": [] },
+        { "name": "AMAZON.ResumeIntent", "samples": [] },
+        { "name": "AMAZON.NextIntent", "samples": [] },
+        { "name": "AMAZON.PreviousIntent", "samples": [] },
+        { "name": "AMAZON.StartOverIntent", "samples": [] },
+        { "name": "AMAZON.LoopOnIntent", "samples": [] },
+        { "name": "AMAZON.LoopOffIntent", "samples": [] },
+        { "name": "AMAZON.ShuffleOnIntent", "samples": [] },
+        { "name": "AMAZON.ShuffleOffIntent", "samples": [] },
+        { "name": "AMAZON.StopIntent", "samples": [] },
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        { "name": "AMAZON.FallbackIntent", "samples": [] }
+      ],
+      "types": [
+        {
+          "name": "PlaylistName",
+          "values": [
+            { "name": { "value": "Friday" } },
+            { "name": { "value": "Sexta" } },
+            { "name": { "value": "Favorites" } },
+            { "name": { "value": "Rock" } },
+            { "name": { "value": "Chill" } },
+            { "name": { "value": "Party" } },
+            { "name": { "value": "Workout" } },
+            { "name": { "value": "MPB" } }
+          ]
+        },
+        {
+          "name": "SongQuery",
+          "values": [
+            { "name": { "value": "Friday I'm in Love" } },
+            { "name": { "value": "The Cure Friday I'm in Love" } },
+            { "name": { "value": "Bohemian Rhapsody" } },
+            { "name": { "value": "Daft Punk Get Lucky" } },
+            { "name": { "value": "Garota de Ipanema" } },
+            { "name": { "value": "Hotel California" } },
+            { "name": { "value": "Billie Jean" } }
+          ]
+        }
+      ]
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "PlayMusicIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.PlayMusicIntent.query"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "prompts": [
+      {
+        "id": "Elicit.Slot.PlayMusicIntent.query",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "What song?"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "manifest": {
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "summary": "Personal homelab Alexa skill for playing any YouTube music and controlling RJ Homelab.",
+          "examplePhrases": [
+            "Alexa, open RJ Home",
+            "Alexa, ask RJ Home to play Bohemian Rhapsody",
+            "Alexa, ask RJ Home what is playing"
+          ],
+          "keywords": ["music", "youtube", "homelab", "audio"],
+          "name": "RJ Home",
+          "description": "Personal Amazon Alexa Custom Skill gateway for RJ Homelab supporting YouTube AudioPlayer playback and queue management."
+        },
+        "pt-BR": {
+          "summary": "Skill pessoal do RJ Homelab para tocar qualquer música do YouTube na Alexa.",
+          "examplePhrases": [
+            "Alexa, abrir RJ Home",
+            "Alexa, peça ao RJ Home para tocar Garota de Ipanema",
+            "Alexa, pergunte ao RJ Home o que está tocando"
+          ],
+          "keywords": ["musica", "youtube", "homelab", "audio"],
+          "name": "RJ Home",
+          "description": "Skill personalizada da Alexa para o RJ Homelab com reprodução de músicas do YouTube via AudioPlayer e fila persistente."
+        }
+      },
+      "isAvailableWorldwide": false,
+      "testingInstructions": "Personal development skill hosted on RJ Homelab.",
+      "category": "STREAMING_SERVICE",
+      "distributionCountries": ["US", "BR"]
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://motog8power.bicolor-goanna.ts.net/alexa",
+          "sslCertificateType": "Trusted"
+        },
+        "interfaces": [
+          {
+            "type": "AUDIO_PLAYER"
+          }
+        ]
+      }
+    },
+    "manifestVersion": "1.0"
+  }
+}

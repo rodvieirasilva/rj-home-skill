@@ -1,0 +1,24 @@
+# Optional process-compose snippet if deploying directly on motog8power or NAS instead of asus.
+# Merge into ~/dev/setup-motog8power/process-compose/process-compose.yaml
+processes:
+  rj-home-skill:
+    command: "/data/adb/rj-home-skill/rj-home-server"
+    working_dir: "/data/adb/rj-home-skill"
+    environment:
+      - "BIND_ADDR=127.0.0.1"
+      - "PORT=8787"
+      - "PUBLIC_BASE_URL=https://motog8power.bicolor-goanna.ts.net"
+      - "DATABASE_PATH=/data/adb/rj-home-skill/data/rj-home.db"
+      - "LOG_FORMAT=json"
+      - "LOG_LEVEL=info"
+    readiness_probe:
+      http_get:
+        host: "127.0.0.1"
+        port: 8787
+        path: "/healthz"
+      initial_delay_seconds: 2
+      period_seconds: 10
+      timeout_seconds: 3
+    availability:
+      restart: "on_failure"
+      backoff_seconds: 3

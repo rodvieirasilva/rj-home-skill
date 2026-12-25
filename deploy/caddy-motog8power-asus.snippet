@@ -1,0 +1,15 @@
+# Point motog8power Caddy + Tailscale Funnel to rj-home-skill running on asus (192.168.15.8:8787)
+#
+# 1. In ~/dev/setup-motog8power/caddy/Caddyfile, update the (alexa) snippet:
+#
+# (alexa) {
+#     reverse_proxy 192.168.15.8:8787 {
+#         flush_interval -1
+#     }
+# }
+#
+# 2. Re-apply Caddy config and Tailscale Funnel upstream on motog8power:
+#
+#   cd ~/dev/setup-motog8power
+#   mise run caddy-install -- --config-only
+#   ALEXA_SKILL_UPSTREAM=http://192.168.15.8:8787/alexa mise run funnel-config

@@ -1,0 +1,82 @@
+use std::sync::Arc;
+
+use rj_home_core::alexa::AlexaVerifier;
+use rj_home_core::modules::{music::MusicModule, ModuleRegistry};
+use rj_home_core::playback::PlaybackStore;
+use rj_home_core::stream::StreamTokenSigner;
+use rj_home_core::youtube::{YouTubeProvider, YtDlpProvider};
+use rj_home_core::{AppError, BuildInfo, Config};
+
+use crate::metrics::Metrics;
+
+/// Shared application state injected into Axum handlers.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub build_info: Arc<BuildInfo>,
+    pub store: PlaybackStore,
+    pub youtube: Arc<dyn YouTubeProvider>,
+    pub signer: StreamTokenSigner,
+    pub verifier: Arc<AlexaVerifier>,
+    pub registry: Arc<ModuleRegistry>,
+    pub http_client: reqwest::Client,
+    pub metrics: Arc<Metrics>,
+}
+
+impl AppState {
+    pub fn from_config(config: Config) -> Result<Self, AppError> {
+        let store = PlaybackStore::open(&config.database_path)?;
+        let youtube: Arc<dyn YouTubeProvider> = Arc::new(YtDlpProvider::new(
+            config.yt_dlp_bin.clone(),
+            config.yt_search_timeout,
+            config.yt_resolve_timeout,
+            config.stream_cache_ttl,
+            config.stream_cache_max_entries,
+        ));
+        let verifier = Arc::new(AlexaVerifier::production(
+            config.alexa_verify_requests,
+            config.alexa_skill_id.clone(),
+            config.alexa_timestamp_tolerance_secs,
+        )?);
+        Self::with_dependencies(config, store, youtube, verifier)
+    }
+
+    pub fn with_dependencies(
+        config: Config,
+        store: PlaybackStore,
+        youtube: Arc<dyn YouTubeProvider>,
+        verifier: Arc<AlexaVerifier>,
+    ) -> Result<Self, AppError> {
+        let signer = StreamTokenSigner::new(
+            config.stream_signing_secret.as_bytes().to_vec(),
+            config.stream_token_ttl_secs,
+        );
+        let music = Arc::new(MusicModule::new(
+            store.clone(),
+            youtube.clone(),
+            signer.clone(),
+            config.public_base_url.clone(),
+            config.max_consecutive_failures,
+        ));
+        let mut registry = ModuleRegistry::new(config.default_locale.clone());
+        registry.register(music);
+
+        let http_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(config.stream_upstream_timeout)
+            .build()
+            .map_err(|e| AppError::internal(format!("failed to build stream http client: {e}")))?;
+
+        Ok(Self {
+            config: Arc::new(config),
+            build_info: Arc::new(BuildInfo::current("rj-home-server")),
+            store,
+            youtube,
+            signer,
+            verifier,
+            registry: Arc::new(registry),
+            http_client,
+            metrics: Arc::new(Metrics::new()),
+        })
+    }
+}

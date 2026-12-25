@@ -1,0 +1,19 @@
+[Unit]
+Description=RJ Home Skill (process-compose) — Amazon Alexa Custom Skill & YouTube Audio Gateway
+Documentation=https://github.com/rodvieirasilva/rj-home-skill
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rvs/dev/rj-home-skill
+Environment="PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStartPre=/usr/bin/mkdir -p /home/rvs/dev/rj-home-skill/.build/logs
+ExecStart=%h/.local/bin/process-compose up -t=false -f /home/rvs/dev/rj-home-skill/process-compose.yaml -p 9087
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

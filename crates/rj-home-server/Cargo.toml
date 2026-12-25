@@ -1,0 +1,43 @@
+[package]
+name = "rj-home-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+rj-home-core = { path = "../rj-home-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+base64.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+rsa.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio-rustls.workspace = true
+assert_cmd.workspace = true
+predicates.workspace = true

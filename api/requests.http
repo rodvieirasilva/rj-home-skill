@@ -1,0 +1,86 @@
+### rj-home-skill — Runnable HTTP API Collection
+@baseUrl = http://127.0.0.1:8787
+@scope = default
+
+### Liveness probe
+GET {{baseUrl}}/healthz
+
+### Readiness probe (SQLite + yt-dlp)
+GET {{baseUrl}}/readyz
+
+### Build version & commit metadata
+GET {{baseUrl}}/version
+
+### Prometheus / OpenMetrics telemetry
+GET {{baseUrl}}/metrics
+
+### OpenAPI 3.1 contract
+GET {{baseUrl}}/openapi.json
+
+### Machine-readable LLM discovery
+GET {{baseUrl}}/llms.txt
+
+### Composite playback status (state + queue + recent history)
+GET {{baseUrl}}/api/v1/status?scope={{scope}}&history_limit=10
+
+### Search YouTube & test M4A stream resolution
+GET {{baseUrl}}/api/v1/search?q=Daft+Punk+Get+Lucky&limit=5&resolve_stream=true
+
+### Queue a song next for immediate Alexa playback
+POST {{baseUrl}}/api/v1/play
+Content-Type: application/json
+
+{
+  "query": "Daft Punk Get Lucky",
+  "scope": "{{scope}}",
+  "replace_queue": false
+}
+
+### Append a song to the queue
+POST {{baseUrl}}/api/v1/queue
+Content-Type: application/json
+
+{
+  "query": "Tom Jobim Garota de Ipanema",
+  "scope": "{{scope}}"
+}
+
+### List queue
+GET {{baseUrl}}/api/v1/queue?scope={{scope}}
+
+### Clear queue
+DELETE {{baseUrl}}/api/v1/queue?scope={{scope}}
+
+### Add song to named playlist "Friday"
+POST {{baseUrl}}/api/v1/playlists/Friday/tracks
+Content-Type: application/json
+
+{
+  "query": "The Cure Friday I'm in Love"
+}
+
+### List saved playlists
+GET {{baseUrl}}/api/v1/playlists
+
+### Show playlist "Friday"
+GET {{baseUrl}}/api/v1/playlists/Friday
+
+### Play playlist "Friday" sequentially or randomly
+POST {{baseUrl}}/api/v1/playlists/Friday/play
+Content-Type: application/json
+
+{
+  "mode": "random",
+  "scope": "{{scope}}",
+  "replace_queue": true
+}
+
+### MCP Streamable HTTP — list tools
+POST {{baseUrl}}/mcp
+Content-Type: application/json
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/list"
+}

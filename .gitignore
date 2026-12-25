@@ -5,6 +5,8 @@
 *.local.*
 .DS_Store
 target/
+.build/
+.ask/
 node_modules/
 dist/
 build/
@@ -17,3 +19,5 @@ data/
 *.db
 *.sqlite
 *.sqlite3
+*.profraw
+lcov.info

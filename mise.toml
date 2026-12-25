@@ -1,0 +1,100 @@
+[tools]
+gitleaks = "latest"
+"npm:jscpd" = "latest"
+"npm:ask-cli" = "latest"
+process-compose = "latest"
+
+[env]
+CARGO_INCREMENTAL = "0"
+
+[tasks.dev]
+description = "Run rj-home-server locally in development mode"
+run = "ALEXA_VERIFY_REQUESTS=${ALEXA_VERIFY_REQUESTS:-false} STREAM_SIGNING_SECRET=${STREAM_SIGNING_SECRET:-dev-local-signing-secret-32-chars-minimum} cargo run --bin rj-home-server"
+
+[tasks.build]
+description = "Build optimized release binaries (rj-home-server and rj-home)"
+run = "cargo build --release --workspace"
+
+[tasks.lint]
+description = "Run clippy with warnings denied"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.format]
+description = "Auto-format all Rust code"
+run = "cargo fmt --all"
+
+[tasks."format:check"]
+description = "Check Rust code formatting without modifying files"
+run = "cargo fmt --all -- --check"
+
+[tasks.dupes]
+description = "Run code duplication check across crates"
+run = "jscpd --min-lines 10 --min-tokens 70 --threshold 5 --ignore '**/target/**,**/.build/**,**/tests/**' crates/"
+
+[tasks.test]
+description = "Run unit & integration tests with >= 80% coverage enforcement"
+run = "cargo llvm-cov --workspace --lib --fail-under-lines 80 --summary-only"
+
+[tasks."test:all"]
+description = "Run full test suite (unit + integration + E2E) with coverage report"
+run = "cargo llvm-cov --workspace --fail-under-lines 80 --summary-only"
+
+[tasks."test:e2e"]
+description = "Run deterministic E2E tests (Alexa multi-song flows, security, stream Range, CLI)"
+run = "cargo test --package rj-home-server --test e2e_alexa_songs && cargo test --package rj-home-cli --test e2e_cli"
+
+[tasks."test:live"]
+description = "Run live YouTube E2E test simulating Alexa song requests against real YouTube"
+run = "RJ_HOME_LIVE_TESTS=1 cargo test --package rj-home-server --test e2e_live_youtube -- --nocapture"
+
+[tasks.migrate]
+description = "Run SQLite database migrations on local database"
+run = "cargo run --bin rj-home-server -- --migrate-only"
+
+[tasks.audit]
+description = "Audit Cargo dependencies for known vulnerabilities"
+run = "cargo audit"
+
+[tasks.secrets]
+description = "Scan git history, staged changes, and source directories with gitleaks"
+run = "gitleaks git --no-banner --redact && gitleaks git --staged --no-banner --redact && gitleaks dir --no-banner --redact crates/ && gitleaks dir --no-banner --redact skill-package/ && gitleaks dir --no-banner --redact deploy/ && gitleaks dir --no-banner --redact scripts/"
+
+[tasks."yt-dlp:update"]
+description = "Check yt-dlp version and update via system package manager or pip"
+run = "yt-dlp --version && echo 'Update yt-dlp with: sudo pacman -Syu yt-dlp (Arch/Omarchy) or yt-dlp -U'"
+
+[tasks.up]
+description = "Start rj-home-skill locally via process-compose (interactive TUI)"
+run = "mkdir -p .build/logs && process-compose up -f process-compose.yaml -p 9087"
+
+[tasks.ps]
+description = "List processes managed by the local process-compose instance"
+run = "process-compose process list -p 9087"
+
+[tasks.attach]
+description = "Attach interactive TUI to the running process-compose instance"
+run = "process-compose attach -p 9087"
+
+[tasks."service:install"]
+description = "Build release binaries, install into ~/.local/bin, and run via process-compose systemd user service on asus"
+run = "./scripts/install-asus-service.sh"
+
+[tasks."skill:login"]
+description = "One-time Amazon Developer OAuth login for ask-cli (use the account linked to your Echo devices)"
+run = "ask configure"
+
+[tasks."skill:deploy"]
+description = "Create or update the Alexa Custom Skill (manifest + en-US/pt-BR models), save ALEXA_SKILL_ID to .env, and restart service"
+run = "./scripts/deploy-alexa-skill.sh"
+
+[tasks."skill:status"]
+description = "Check Alexa Skill manifest and interaction model build status via SMAPI"
+run = "set -a && [ -f .env ] && . ./.env && set +a && ask smapi get-skill-status -s \"$ALEXA_SKILL_ID\""
+
+[tasks."skill:simulate"]
+description = "Simulate a real Alexa utterance end-to-end through Amazon Alexa cloud (e.g. mise run skill:simulate -- \"ask r j home to play get lucky\")"
+run = "./scripts/simulate-alexa-skill.sh"
+
+[tasks.check]
+description = "Run all pre-commit / CI checks in one command"
+depends = ["format:check", "lint", "dupes", "test:all", "secrets"]

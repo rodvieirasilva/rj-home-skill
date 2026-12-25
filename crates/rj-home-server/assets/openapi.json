@@ -1,0 +1,152 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "rj-home-skill API",
+    "version": "0.1.0",
+    "description": "Personal Amazon Alexa Custom Skill webhook, HMAC-signed YouTube audio stream proxy, and private homelab playback/queue API."
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Liveness probe",
+        "responses": {
+          "200": { "description": "Server is alive" }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Dependency-aware readiness probe (SQLite + yt-dlp)",
+        "responses": {
+          "200": { "description": "All dependencies ready" },
+          "503": { "description": "Dependency unavailable" }
+        }
+      }
+    },
+    "/version": {
+      "get": {
+        "summary": "Build version, git commit SHA, and UTC build timestamp",
+        "responses": {
+          "200": { "description": "Build metadata" }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Prometheus / OpenMetrics RED & domain metrics",
+        "responses": {
+          "200": { "description": "Prometheus text exposition" }
+        }
+      }
+    },
+    "/alexa": {
+      "post": {
+        "summary": "Amazon Alexa Custom Skill JSON webhook (X.509 + RSA verified)",
+        "responses": {
+          "200": { "description": "Alexa Skill response envelope" },
+          "401": { "description": "Invalid Alexa signature, certificate, or timestamp" },
+          "403": { "description": "Skill applicationId mismatch" }
+        }
+      }
+    },
+    "/alexa/stream/{token}": {
+      "get": {
+        "summary": "HMAC-signed YouTube M4A/AAC audio stream proxy supporting HTTP Range",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Audio stream" },
+          "206": { "description": "Partial audio stream (Range response)" },
+          "401": { "description": "Invalid or expired signed stream token" }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "summary": "Get composite playback state, queue, and recent history",
+        "parameters": [
+          { "name": "scope", "in": "query", "schema": { "type": "string", "default": "default" } },
+          { "name": "history_limit", "in": "query", "schema": { "type": "integer", "default": 10 } }
+        ],
+        "responses": {
+          "200": { "description": "Playback snapshot" }
+        }
+      }
+    },
+    "/api/v1/play": {
+      "post": {
+        "summary": "Resolve query/URL and queue next (or replace queue) for playback",
+        "responses": {
+          "200": { "description": "Tracks queued for playback" },
+          "400": { "description": "Validation error" },
+          "404": { "description": "No matching tracks found" }
+        }
+      }
+    },
+    "/api/v1/queue": {
+      "get": {
+        "summary": "List queued tracks",
+        "responses": { "200": { "description": "Queue items" } }
+      },
+      "post": {
+        "summary": "Search YouTube and append track(s) to queue",
+        "responses": { "200": { "description": "Tracks added to queue" } }
+      },
+      "delete": {
+        "summary": "Clear all queued tracks for scope",
+        "responses": { "200": { "description": "Cleared count" } }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "summary": "Search YouTube and optionally test audio stream resolution",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 5 } },
+          { "name": "resolve_stream", "in": "query", "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": { "200": { "description": "Search results" } }
+      }
+    },
+    "/api/v1/playlists": {
+      "get": {
+        "summary": "List all saved playlists",
+        "responses": { "200": { "description": "Saved playlists" } }
+      }
+    },
+    "/api/v1/playlists/{name}": {
+      "get": {
+        "summary": "Get a named playlist and its ordered tracks",
+        "responses": { "200": { "description": "Playlist detail" }, "404": { "description": "Not found" } }
+      },
+      "delete": {
+        "summary": "Delete a named playlist",
+        "responses": { "200": { "description": "Deletion result" } }
+      }
+    },
+    "/api/v1/playlists/{name}/tracks": {
+      "post": {
+        "summary": "Search YouTube and add track(s) to a named playlist (auto-creates playlist)",
+        "responses": { "200": { "description": "Added tracks" } }
+      }
+    },
+    "/api/v1/playlists/{name}/play": {
+      "post": {
+        "summary": "Load a named playlist into the queue sequentially or randomly",
+        "responses": { "200": { "description": "Queued playlist tracks" } }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "summary": "Streamable HTTP MCP server endpoint for homelab agents",
+        "responses": { "200": { "description": "JSON-RPC 2.0 MCP response" } }
+      }
+    }
+  }
+}

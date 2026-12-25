@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install tools (cargo-llvm-cov, cargo-audit, gitleaks, jscpd)
+        run: |
+          cargo install cargo-llvm-cov cargo-audit --locked
+          npm install -g jscpd
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Duplication check
+        run: jscpd --min-lines 10 --min-tokens 70 --threshold 5 --ignore '**/target/**,**/.build/**,**/tests/**' crates/
+
+      - name: Build CLI + run all unit, integration & E2E tests with >=80% coverage
+        run: |
+          cargo build --bin rj-home
+          cargo llvm-cov --workspace --fail-under-lines 80 --summary-only
+
+      - name: Release build check
+        run: cargo build --release --workspace
+
+      - name: Dependency audit
+        run: cargo audit
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
