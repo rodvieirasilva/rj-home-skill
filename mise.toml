@@ -95,6 +95,10 @@ run = "set -a && [ -f .env ] && . ./.env && set +a && ask smapi get-skill-status
 description = "Simulate a real Alexa utterance end-to-end through Amazon Alexa cloud (e.g. mise run skill:simulate -- \"ask r j home to play get lucky\")"
 run = "./scripts/simulate-alexa-skill.sh"
 
+[tasks."skill:keepalive"]
+description = "Verify rj-home-server readiness, ensure Alexa dev skill enablement is active, and probe Amazon Cloud -> Funnel -> asus"
+run = "./scripts/keepalive-alexa-skill.sh"
+
 [tasks.check]
 description = "Run all pre-commit / CI checks in one command"
 depends = ["format:check", "lint", "dupes", "test:all", "secrets"]
