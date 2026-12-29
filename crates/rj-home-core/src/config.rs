@@ -25,6 +25,8 @@ pub struct Config {
     pub stream_token_ttl_secs: u64,
     pub database_path: PathBuf,
     pub yt_dlp_bin: String,
+    pub yt_dlp_force_ipv4: bool,
+    pub yt_dlp_cookies_file: Option<PathBuf>,
     pub ffmpeg_bin: String,
     pub yt_search_timeout: Duration,
     pub yt_resolve_timeout: Duration,
@@ -32,8 +34,10 @@ pub struct Config {
     pub yt_search_region: String,
     pub yt_search_candidates: usize,
     pub stream_upstream_timeout: Duration,
+    pub prewarm_preflight_timeout: Duration,
     pub stream_cache_ttl: Duration,
     pub stream_cache_max_entries: usize,
+    pub cert_cache_dir: Option<PathBuf>,
     pub default_locale: String,
     pub log_level: String,
     pub log_format: LogFormat,
@@ -42,6 +46,10 @@ pub struct Config {
     pub max_consecutive_failures: u32,
     pub autoplay_enabled: bool,
     pub autoplay_queue_size: usize,
+    pub waxum_base_url: Option<String>,
+    pub waxum_token: Option<String>,
+    pub waxum_session_id: Option<String>,
+    pub waxum_default_to: Option<String>,
 }
 
 impl Config {
@@ -104,6 +112,12 @@ impl Config {
 
         let database_path = PathBuf::from(get_or(env, "DATABASE_PATH", "./data/rj-home.db"));
         let yt_dlp_bin = get_or(env, "YT_DLP_BIN", "yt-dlp");
+        let yt_dlp_force_ipv4 = parse_bool(env, "YT_DLP_FORCE_IPV4", false)?;
+        let yt_dlp_cookies_file = env
+            .get("YT_DLP_COOKIES_FILE")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
         let ffmpeg_bin = get_or(env, "FFMPEG_BIN", "ffmpeg");
         let yt_search_timeout = Duration::from_secs(parse_u64(env, "YT_SEARCH_TIMEOUT_SECS", 7)?);
         let yt_resolve_timeout =
@@ -115,9 +129,16 @@ impl Config {
             .clamp(1, 10);
         let stream_upstream_timeout =
             Duration::from_secs(parse_u64(env, "STREAM_UPSTREAM_TIMEOUT_SECS", 30)?);
+        let prewarm_preflight_timeout =
+            Duration::from_millis(parse_u64(env, "PREWARM_PREFLIGHT_MS", 2500)?.min(5000));
         let stream_cache_ttl = Duration::from_secs(parse_u64(env, "STREAM_CACHE_TTL_SECS", 1200)?);
         let stream_cache_max_entries =
             usize::try_from(parse_u64(env, "STREAM_CACHE_MAX_ENTRIES", 128)?).unwrap_or(128);
+        let cert_cache_dir = env
+            .get("ALEXA_CERT_CACHE_DIR")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
 
         let default_locale = get_or(env, "DEFAULT_LOCALE", "en-US");
         let log_level = get_or(env, "LOG_LEVEL", "info").to_lowercase();
@@ -142,6 +163,23 @@ impl Config {
         let autoplay_queue_size = usize::try_from(parse_u64(env, "AUTOPLAY_QUEUE_SIZE", 8)?)
             .unwrap_or(8)
             .clamp(1, 20);
+        let waxum_base_url = env
+            .get("WAXUM_BASE_URL")
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty());
+        let waxum_token = env
+            .get("WAXUM_TOKEN")
+            .or_else(|| env.get("WAXUM_SUPERADMIN_TOKEN"))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let waxum_session_id = env
+            .get("WAXUM_SESSION_ID")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let waxum_default_to = env
+            .get("WAXUM_DEFAULT_TO")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         Ok(Self {
             bind_addr,
@@ -154,6 +192,8 @@ impl Config {
             stream_token_ttl_secs,
             database_path,
             yt_dlp_bin,
+            yt_dlp_force_ipv4,
+            yt_dlp_cookies_file,
             ffmpeg_bin,
             yt_search_timeout,
             yt_resolve_timeout,
@@ -161,8 +201,10 @@ impl Config {
             yt_search_region,
             yt_search_candidates,
             stream_upstream_timeout,
+            prewarm_preflight_timeout,
             stream_cache_ttl,
             stream_cache_max_entries,
+            cert_cache_dir,
             default_locale,
             log_level,
             log_format,
@@ -171,11 +213,30 @@ impl Config {
             max_consecutive_failures,
             autoplay_enabled,
             autoplay_queue_size,
+            waxum_base_url,
+            waxum_token,
+            waxum_session_id,
+            waxum_default_to,
         })
     }
 
     pub fn stream_url_for_token(&self, token: &str) -> String {
         format!("{}/alexa/stream/{token}", self.public_base_url)
+    }
+
+    /// Common `yt-dlp` arguments derived from config (optional IPv4 pinning & cookies file).
+    pub fn yt_dlp_common_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if self.yt_dlp_force_ipv4 {
+            args.push("--force-ipv4".to_string());
+        }
+        if let Some(ref cookies) = self.yt_dlp_cookies_file {
+            if cookies.is_file() {
+                args.push("--cookies".to_string());
+                args.push(cookies.to_string_lossy().into_owned());
+            }
+        }
+        args
     }
 }
 
@@ -286,5 +347,20 @@ mod tests {
         let cfg = Config::from_map(&env).expect("dev config valid");
         assert!(!cfg.alexa_verify_requests);
         assert_eq!(cfg.log_format, LogFormat::Json);
+        assert!(!cfg.yt_dlp_force_ipv4);
+        assert_eq!(cfg.yt_dlp_common_args(), Vec::<String>::new());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cookies = tmp.path().join("cookies.txt");
+        std::fs::write(&cookies, "# cookies\n").unwrap();
+        env.insert("YT_DLP_FORCE_IPV4".into(), "true".into());
+        env.insert(
+            "YT_DLP_COOKIES_FILE".into(),
+            cookies.to_string_lossy().into_owned(),
+        );
+        let cfg2 = Config::from_map(&env).expect("cookies config valid");
+        let args = cfg2.yt_dlp_common_args();
+        assert!(args.iter().any(|a| a == "--force-ipv4"));
+        assert!(args.iter().any(|a| a == "--cookies"));
     }
 }

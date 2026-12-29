@@ -43,6 +43,8 @@ async fn live_e2e_alexa_requests_multiple_real_youtube_songs_and_streams_audio()
         stream_token_ttl_secs: 3600,
         database_path: ":memory:".into(),
         yt_dlp_bin: "yt-dlp".into(),
+        yt_dlp_force_ipv4: false,
+        yt_dlp_cookies_file: None,
         ffmpeg_bin: "ffmpeg".into(),
         yt_search_timeout: Duration::from_secs(7),
         yt_resolve_timeout: Duration::from_secs(25),
@@ -50,8 +52,10 @@ async fn live_e2e_alexa_requests_multiple_real_youtube_songs_and_streams_audio()
         yt_search_region: "BR".into(),
         yt_search_candidates: 5,
         stream_upstream_timeout: Duration::from_secs(30),
+        prewarm_preflight_timeout: Duration::from_millis(2500),
         stream_cache_ttl: Duration::from_mins(20),
         stream_cache_max_entries: 64,
+        cert_cache_dir: None,
         default_locale: "en-US".into(),
         log_level: "info".into(),
         log_format: LogFormat::Pretty,
@@ -60,6 +64,10 @@ async fn live_e2e_alexa_requests_multiple_real_youtube_songs_and_streams_audio()
         max_consecutive_failures: 3,
         autoplay_enabled: true,
         autoplay_queue_size: 8,
+        waxum_base_url: None,
+        waxum_token: None,
+        waxum_session_id: None,
+        waxum_default_to: None,
     };
 
     let yt: Arc<dyn YouTubeProvider> = Arc::new(YtDlpProvider::new(

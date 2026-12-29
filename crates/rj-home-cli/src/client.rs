@@ -37,6 +37,10 @@ impl ApiClient {
         &self.base_url
     }
 
+    pub fn http(&self) -> &Client {
+        &self.http
+    }
+
     pub async fn status(&self, scope: &str, history_limit: usize) -> Result<Value> {
         self.get_json(
             "/api/v1/status",
@@ -104,6 +108,40 @@ impl ApiClient {
     pub async fn audits(&self, limit: usize) -> Result<Value> {
         self.get_json("/api/v1/audits", &[("limit", limit.to_string())])
             .await
+    }
+
+    pub async fn seek(
+        &self,
+        scope: &str,
+        delta_secs: Option<i64>,
+        position_secs: Option<u64>,
+    ) -> Result<Value> {
+        self.post_json(
+            "/api/v1/seek",
+            &json!({
+                "scope": scope,
+                "delta_secs": delta_secs,
+                "position_secs": position_secs,
+            }),
+        )
+        .await
+    }
+
+    pub async fn send_whatsapp(
+        &self,
+        scope: &str,
+        video_id: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Value> {
+        self.post_json(
+            "/api/v1/whatsapp/send",
+            &json!({
+                "scope": scope,
+                "video_id": video_id,
+                "to": to,
+            }),
+        )
+        .await
     }
 
     pub async fn playlist_list(&self) -> Result<Value> {

@@ -33,10 +33,10 @@ processes:
       http_get:
         host: 127.0.0.1
         port: 8787
-        path: /healthz
+        path: /readyz
       initial_delay_seconds: 1
-      period_seconds: 5
-      timeout_seconds: 2
+      period_seconds: 15
+      timeout_seconds: 5
       failure_threshold: 10
     liveness_probe:
       http_get:

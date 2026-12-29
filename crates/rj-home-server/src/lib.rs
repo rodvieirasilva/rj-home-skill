@@ -6,4 +6,5 @@ pub mod routes;
 pub mod state;
 
 pub use app::build_router;
+pub use prewarm::StreamPrewarmer;
 pub use state::AppState;

@@ -5,7 +5,81 @@
     "version": "0.1.0",
     "description": "Personal Amazon Alexa Custom Skill webhook, HMAC-signed YouTube audio stream proxy, and private homelab playback/queue API."
   },
+  "components": {
+    "schemas": {
+      "ProblemDetails": {
+        "type": "object",
+        "required": ["type", "title", "status", "detail"],
+        "properties": {
+          "type": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "request_id": { "type": "string" }
+        }
+      },
+      "Track": {
+        "type": "object",
+        "required": ["video_id", "title", "artist"],
+        "properties": {
+          "video_id": { "type": "string" },
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "duration_secs": { "type": "integer" },
+          "thumbnail_url": { "type": "string" }
+        }
+      },
+      "PlayRequest": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string" },
+          "scope": { "type": "string", "default": "default" },
+          "replace_queue": { "type": "boolean", "default": false }
+        }
+      },
+      "QueueAddRequest": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string" },
+          "scope": { "type": "string", "default": "default" }
+        }
+      },
+      "AddPlaylistTrackRequest": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string" }
+        }
+      },
+      "PlayPlaylistRequest": {
+        "type": "object",
+        "properties": {
+          "mode": { "type": "string", "enum": ["sequential", "random"], "default": "sequential" },
+          "scope": { "type": "string", "default": "default" },
+          "replace_queue": { "type": "boolean", "default": true }
+        }
+      }
+    }
+  },
   "paths": {
+    "/": {
+      "get": {
+        "summary": "Private Web UI dashboard showing now playing, queue, last plays with YouTube links, playlists, audits, seek, and WhatsApp sharing",
+        "responses": {
+          "200": { "description": "Self-contained HTML dashboard" }
+        }
+      }
+    },
+    "/ui": {
+      "get": {
+        "summary": "Alias for the private Web UI dashboard",
+        "responses": {
+          "200": { "description": "Self-contained HTML dashboard" }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "summary": "Liveness probe",
@@ -53,23 +127,28 @@
       "get": {
         "summary": "HMAC-signed YouTube M4A/AAC audio stream proxy supporting HTTP Range",
         "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string" }
-          }
+          { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
         "responses": {
           "200": { "description": "Audio stream" },
           "206": { "description": "Partial audio stream (Range response)" },
           "401": { "description": "Invalid or expired signed stream token" }
         }
+      },
+      "head": {
+        "summary": "Probe Content-Type, Accept-Ranges, and Content-Length for signed audio stream",
+        "parameters": [
+          { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Stream metadata headers" },
+          "401": { "description": "Invalid or expired signed stream token" }
+        }
       }
     },
     "/api/v1/status": {
       "get": {
-        "summary": "Get composite playback state, queue, and recent history",
+        "summary": "Get composite playback state (including enqueued track and last_error), queue, and recent history",
         "parameters": [
           { "name": "scope", "in": "query", "schema": { "type": "string", "default": "default" } },
           { "name": "history_limit", "in": "query", "schema": { "type": "integer", "default": 10 } }
@@ -79,9 +158,41 @@
         }
       }
     },
+    "/api/v1/scopes": {
+      "get": {
+        "summary": "List all known Echo/CLI playback scopes ordered by most recently active plus Waxum status",
+        "responses": {
+          "200": { "description": "Scopes summary" }
+        }
+      }
+    },
+    "/api/v1/seek": {
+      "post": {
+        "summary": "Adjust saved playback offset forward/backward by delta_secs or jump to position_secs",
+        "responses": {
+          "200": { "description": "Updated playback state" },
+          "400": { "description": "Validation error" },
+          "404": { "description": "No track currently loaded" }
+        }
+      }
+    },
+    "/api/v1/whatsapp/send": {
+      "post": {
+        "summary": "Send the current track (or a specific video_id) YouTube link to WhatsApp via Waxum",
+        "responses": {
+          "200": { "description": "WhatsApp message sent" },
+          "404": { "description": "No track available to share" },
+          "502": { "description": "Waxum not configured or upstream failure" }
+        }
+      }
+    },
     "/api/v1/play": {
       "post": {
         "summary": "Resolve query/URL and queue next (or replace queue) for playback",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlayRequest" } } }
+        },
         "responses": {
           "200": { "description": "Tracks queued for playback" },
           "400": { "description": "Validation error" },
@@ -96,6 +207,10 @@
       },
       "post": {
         "summary": "Search YouTube and append track(s) to queue",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QueueAddRequest" } } }
+        },
         "responses": { "200": { "description": "Tracks added to queue" } }
       },
       "delete": {
@@ -114,6 +229,15 @@
         "responses": { "200": { "description": "Search results" } }
       }
     },
+    "/api/v1/audits": {
+      "get": {
+        "summary": "List recent Alexa/API YouTube search audit records",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 20 } }
+        ],
+        "responses": { "200": { "description": "Search audit entries" } }
+      }
+    },
     "/api/v1/playlists": {
       "get": {
         "summary": "List all saved playlists",
@@ -123,22 +247,52 @@
     "/api/v1/playlists/{name}": {
       "get": {
         "summary": "Get a named playlist and its ordered tracks",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
         "responses": { "200": { "description": "Playlist detail" }, "404": { "description": "Not found" } }
       },
       "delete": {
         "summary": "Delete a named playlist",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
         "responses": { "200": { "description": "Deletion result" } }
       }
     },
     "/api/v1/playlists/{name}/tracks": {
       "post": {
         "summary": "Search YouTube and add track(s) to a named playlist (auto-creates playlist)",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AddPlaylistTrackRequest" } } }
+        },
         "responses": { "200": { "description": "Added tracks" } }
+      }
+    },
+    "/api/v1/playlists/{name}/tracks/{video_id}": {
+      "delete": {
+        "summary": "Remove matching track(s) by YouTube video ID from a saved playlist",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "video_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Removal count" } }
       }
     },
     "/api/v1/playlists/{name}/play": {
       "post": {
         "summary": "Load a named playlist into the queue sequentially or randomly",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlayPlaylistRequest" } } }
+        },
         "responses": { "200": { "description": "Queued playlist tracks" } }
       }
     },

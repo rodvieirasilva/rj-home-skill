@@ -4,93 +4,21 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
+use rj_home_core::modules::music::seek::clamp_offset_to_track;
 use rj_home_core::playback::store::DEFAULT_SCOPE;
-use rj_home_core::playback::{
-    AuditCandidate, PlaybackSnapshot, QueueItem, SearchAuditEntry, SearchAuditInput, Track,
-};
-use rj_home_core::youtube::{normalize_voice_query, ResolvedStream};
+use rj_home_core::playback::{AuditCandidate, SearchAuditInput, Track};
+use rj_home_core::stream::is_valid_video_id;
+use rj_home_core::youtube::normalize_voice_query;
 use rj_home_core::AppError;
-use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::error::ApiError;
+pub use crate::routes::api_types::{
+    AuditQuery, AuditsResponse, PlayRequest, PlayResponse, QueueAddRequest, QueueClearResponse,
+    QueueListResponse, ScopeQuery, ScopesResponse, SearchQuery, SearchResponse, SeekRequest,
+    SeekResponse, StatusResponse, WhatsAppSendRequest,
+};
 use crate::state::AppState;
-
-#[derive(Debug, Deserialize)]
-pub struct ScopeQuery {
-    pub scope: Option<String>,
-    pub history_limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PlayRequest {
-    pub query: String,
-    pub scope: Option<String>,
-    #[serde(default)]
-    pub replace_queue: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct QueueAddRequest {
-    pub query: String,
-    pub scope: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SearchQuery {
-    pub q: String,
-    pub limit: Option<usize>,
-    #[serde(default)]
-    pub resolve_stream: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AuditQuery {
-    pub limit: Option<usize>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AuditsResponse {
-    pub audits: Vec<SearchAuditEntry>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct StatusResponse {
-    pub snapshot: PlaybackSnapshot,
-    pub modules: Vec<String>,
-    pub public_base_url: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PlayResponse {
-    pub scope_id: String,
-    pub replaced_queue: bool,
-    pub queued: Vec<QueueItem>,
-    pub stream_url: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct QueueListResponse {
-    pub scope_id: String,
-    pub items: Vec<QueueItem>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct QueueClearResponse {
-    pub scope_id: String,
-    pub cleared: usize,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SearchResponse {
-    pub query: String,
-    pub is_playlist: bool,
-    pub tracks: Vec<Track>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolved_stream: Option<ResolvedStream>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signed_stream_url: Option<String>,
-}
 
 pub async fn get_status(
     State(state): State<AppState>,
@@ -98,7 +26,10 @@ pub async fn get_status(
 ) -> Result<impl IntoResponse, ApiError> {
     let scope = resolve_scope(params.scope.as_deref());
     let limit = params.history_limit.unwrap_or(10).clamp(1, 50);
-    let snapshot = state.store.snapshot(scope, limit)?;
+    let mut snapshot = state.store.snapshot(scope, limit)?;
+    if params.global_history.unwrap_or(false) {
+        snapshot.recent_history = state.store.list_history_all(limit)?;
+    }
     let resp = StatusResponse {
         snapshot,
         modules: state
@@ -161,7 +92,6 @@ pub async fn play_now(
     let token = state.signer.sign(&first.video_id)?;
     let stream_url = state.config.stream_url_for_token(&token);
 
-    // Warm stream cache in the background.
     let yt = state.youtube.clone();
     let vid = first.video_id.clone();
     tokio::spawn(async move {
@@ -295,6 +225,115 @@ pub async fn list_audits(
     let limit = params.limit.unwrap_or(20).clamp(1, 200);
     let audits = state.store.list_search_audits(limit)?;
     Ok((StatusCode::OK, Json(AuditsResponse { audits })))
+}
+
+pub async fn list_scopes(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    let scopes = state.store.list_scopes()?;
+    Ok((
+        StatusCode::OK,
+        Json(ScopesResponse {
+            scopes,
+            whatsapp_configured: state.whatsapp.is_some(),
+        }),
+    ))
+}
+
+pub async fn seek_playback(
+    State(state): State<AppState>,
+    Json(body): Json<SeekRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let scope = resolve_scope(body.scope.as_deref());
+    let mut playback = state.store.get_state(scope)?;
+    let Some(ref track) = playback.current_track else {
+        return Err(AppError::not_found("nothing is currently loaded for this scope").into());
+    };
+    let raw_target_ms = if let Some(pos_secs) = body.position_secs {
+        pos_secs.saturating_mul(1000)
+    } else if let Some(delta_secs) = body.delta_secs {
+        if delta_secs >= 0 {
+            playback
+                .offset_ms
+                .saturating_add(delta_secs.unsigned_abs().saturating_mul(1000))
+        } else {
+            playback
+                .offset_ms
+                .saturating_sub(delta_secs.unsigned_abs().saturating_mul(1000))
+        }
+    } else {
+        return Err(AppError::validation("provide either delta_secs or position_secs").into());
+    };
+    playback.offset_ms = clamp_offset_to_track(raw_target_ms, track.duration_secs);
+    state.store.save_state(&playback)?;
+    Ok((
+        StatusCode::OK,
+        Json(SeekResponse {
+            scope_id: scope.to_string(),
+            offset_ms: playback.offset_ms,
+            state: playback,
+        }),
+    ))
+}
+
+pub async fn send_whatsapp(
+    State(state): State<AppState>,
+    Json(body): Json<WhatsAppSendRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some(ref sender) = state.whatsapp else {
+        return Err(AppError::upstream(
+            "WhatsApp (waxum) is not configured; set WAXUM_BASE_URL, WAXUM_TOKEN, and WAXUM_SESSION_ID",
+        )
+        .into());
+    };
+
+    let track = if let Some(vid) = body
+        .video_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !is_valid_video_id(vid) {
+            return Err(AppError::validation(format!("invalid YouTube video_id: {vid}")).into());
+        }
+        Track {
+            video_id: vid.to_string(),
+            title: body
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("YouTube Track")
+                .to_string(),
+            artist: body
+                .artist
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("YouTube")
+                .to_string(),
+            duration_secs: None,
+            thumbnail_url: None,
+        }
+    } else {
+        let scope = resolve_scope(body.scope.as_deref());
+        let current = state.store.get_state(scope)?.current_track.or_else(|| {
+            state
+                .store
+                .list_scopes()
+                .ok()?
+                .into_iter()
+                .find_map(|s| state.store.get_state(&s.scope_id).ok()?.current_track)
+        });
+        current.ok_or_else(|| AppError::not_found("no current track found to share"))?
+    };
+
+    let locale = body
+        .locale
+        .as_deref()
+        .unwrap_or(state.config.default_locale.as_str());
+    let sent = sender
+        .send_track_link(&track, body.to.as_deref(), Some(locale))
+        .await?;
+    Ok((StatusCode::OK, Json(sent)))
 }
 
 fn record_api_audit(

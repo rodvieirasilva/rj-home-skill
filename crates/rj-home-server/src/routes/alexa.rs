@@ -1,5 +1,3 @@
-use std::process::Stdio;
-
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -10,11 +8,12 @@ use futures_util::stream;
 use rj_home_core::alexa::{AlexaRequestEnvelope, VerificationHeaders};
 use rj_home_core::observability::scrub_url;
 use rj_home_core::AppError;
-use tokio::process::Command;
-use tokio_util::io::ReaderStream;
 use tracing::{info, warn};
 
 use crate::error::ApiError;
+use crate::routes::stream_fallback::{
+    head_fallback_response, stream_via_ffmpeg, stream_via_yt_dlp,
+};
 use crate::state::AppState;
 
 /// `POST /alexa` — Public Amazon Alexa Custom Skill webhook.
@@ -75,6 +74,7 @@ pub async fn alexa_webhook(
         request_type = %envelope.request.request_type,
         intent = ?envelope.request.intent.as_ref().map(|i| i.name.as_str()),
         slots = ?slots_summary,
+        has_session = envelope.session.is_some(),
         locale = ?envelope.request.locale,
         scope_id = %envelope.scope_id(),
         "handling verified Alexa request"
@@ -104,13 +104,9 @@ pub async fn stream_audio(
         ApiError::new(err, request_id.clone())
     })?;
 
-    // Fast path: if a live pre-warmed yt-dlp stream is ready and this is a fresh GET playback
-    // (no non-zero Range seek), hand the stream directly to the Echo in <1 ms!
-    let is_fresh_start = headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .is_none_or(|r| r.trim() == "bytes=0-");
-    if method == Method::GET && is_fresh_start {
+    // Only serve the live pre-warmed pipe when no Range header was requested, so explicit Range
+    // requests (including `bytes=0-` or mid-track seeks) receive proper 206 Partial Content headers.
+    if method == Method::GET && !headers.contains_key(header::RANGE) {
         if let Some(rx) = state.prewarmer.take(&claims.video_id).await {
             info!(
                 video_id = %claims.video_id,
@@ -137,7 +133,7 @@ pub async fn stream_audio(
         }
     }
 
-    let resolved = state
+    let mut resolved = state
         .youtube
         .resolve_stream(&claims.video_id)
         .await
@@ -147,50 +143,54 @@ pub async fn stream_audio(
         })?;
 
     if resolved.requires_transcode && method == Method::GET {
-        return stream_via_ffmpeg(&state.config.ffmpeg_bin, &resolved.url).map_err(|err| {
+        state.metrics.inc_stream_fallback("ffmpeg");
+        return stream_via_ffmpeg(
+            &state.config.ffmpeg_bin,
+            &resolved.url,
+            &resolved.http_headers,
+        )
+        .map_err(|err| {
             state.metrics.inc_stream_error();
             ApiError::new(err, request_id)
         });
     }
 
-    let mut upstream_req = if method == Method::HEAD {
-        state.http_client.head(&resolved.url)
-    } else {
-        let mut req = state.http_client.get(&resolved.url);
-        if let Some(range) = headers.get(header::RANGE) {
-            req = req.header(header::RANGE, range);
+    let common_args = state.config.yt_dlp_common_args();
+    let send_upstream = |url: &str, hdrs: &std::collections::HashMap<String, String>| {
+        let mut req = if method == Method::HEAD {
+            state.http_client.head(url)
+        } else {
+            let mut r = state.http_client.get(url);
+            if let Some(range) = headers.get(header::RANGE) {
+                r = r.header(header::RANGE, range);
+            }
+            r
+        };
+        for (k, v) in hdrs {
+            req = req.header(k.as_str(), v.as_str());
         }
-        req
+        req.send()
     };
-    for (k, v) in &resolved.http_headers {
-        upstream_req = upstream_req.header(k.as_str(), v.as_str());
-    }
 
-    let upstream_resp = match upstream_req.send().await {
+    let mut upstream_resp = match send_upstream(&resolved.url, &resolved.http_headers).await {
         Ok(resp) => resp,
         Err(e) => {
             warn!(
                 video_id = %claims.video_id,
                 upstream = %scrub_url(&resolved.url),
-                error = %e,
+                is_timeout = e.is_timeout(),
+                is_connect = e.is_connect(),
+                error = %e.without_url(),
                 "upstream audio fetch failed; falling back to yt-dlp direct pipe"
             );
             if method == Method::HEAD {
-                let mut b = Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, resolved.content_type.as_str());
-                if let Some(len) = resolved.content_length {
-                    b = b.header(header::CONTENT_LENGTH, len.to_string());
-                }
-                return b.body(Body::empty()).map_err(|err| {
-                    ApiError::new(
-                        AppError::internal(format!("head fallback error: {err}")),
-                        request_id,
-                    )
-                });
+                return head_fallback_response(&resolved.content_type, resolved.content_length)
+                    .map_err(|err| ApiError::new(err, request_id));
             }
+            state.metrics.inc_stream_fallback("yt_dlp_error");
             return stream_via_yt_dlp(
                 &state.config.yt_dlp_bin,
+                &common_args,
                 &claims.video_id,
                 &resolved.content_type,
             )
@@ -201,29 +201,35 @@ pub async fn stream_audio(
         }
     };
 
-    let status =
+    let mut status =
         StatusCode::from_u16(upstream_resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     if status == StatusCode::FORBIDDEN {
-        if method == Method::HEAD {
-            let mut b = Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, resolved.content_type.as_str());
-            if let Some(len) = resolved.content_length {
-                b = b.header(header::CONTENT_LENGTH, len.to_string());
+        // Invalidate potentially stale cached URL and retry fresh resolution once before piping.
+        state.youtube.invalidate_stream(&claims.video_id).await;
+        if let Ok(fresh) = state.youtube.resolve_stream(&claims.video_id).await {
+            if fresh.url != resolved.url {
+                resolved = fresh;
+                if let Ok(retry_resp) = send_upstream(&resolved.url, &resolved.http_headers).await {
+                    status = StatusCode::from_u16(retry_resp.status().as_u16())
+                        .unwrap_or(StatusCode::BAD_GATEWAY);
+                    upstream_resp = retry_resp;
+                }
             }
-            return b.body(Body::empty()).map_err(|e| {
-                ApiError::new(
-                    AppError::internal(format!("head fallback error: {e}")),
-                    request_id,
-                )
-            });
+        }
+    }
+    if status == StatusCode::FORBIDDEN {
+        if method == Method::HEAD {
+            return head_fallback_response(&resolved.content_type, resolved.content_length)
+                .map_err(|err| ApiError::new(err, request_id));
         }
         warn!(
             video_id = %claims.video_id,
             "upstream audio returned 403 Forbidden; falling back to yt-dlp direct pipe"
         );
+        state.metrics.inc_stream_fallback("yt_dlp_403");
         return stream_via_yt_dlp(
             &state.config.yt_dlp_bin,
+            &common_args,
             &claims.video_id,
             &resolved.content_type,
         )
@@ -278,95 +284,6 @@ pub async fn stream_audio(
             request_id,
         )
     })
-}
-
-fn stream_via_ffmpeg(ffmpeg_bin: &str, upstream_url: &str) -> Result<Response, AppError> {
-    let mut child = Command::new(ffmpeg_bin)
-        .args([
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-i",
-            upstream_url,
-            "-vn",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-f",
-            "adts",
-            "pipe:1",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| AppError::upstream(format!("failed to spawn {ffmpeg_bin}: {e}")))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AppError::internal("ffmpeg stdout not captured"))?;
-
-    // Keep child alive until stream finishes by moving it into a background waiter task.
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-
-    let stream = ReaderStream::new(stdout);
-    let mut resp = Response::builder()
-        .status(StatusCode::OK)
-        .body(Body::from_stream(stream))
-        .map_err(|e| AppError::internal(format!("failed to build ffmpeg response: {e}")))?;
-    resp.headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/aac"));
-    Ok(resp)
-}
-
-fn stream_via_yt_dlp(
-    yt_dlp_bin: &str,
-    video_id: &str,
-    content_type: &str,
-) -> Result<Response, AppError> {
-    let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
-    let mut child = Command::new(yt_dlp_bin)
-        .args([
-            "--no-playlist",
-            "--no-warnings",
-            "--quiet",
-            "--force-ipv4",
-            "-f",
-            "bestaudio[ext=m4a]/140/bestaudio[ext=mp3]/bestaudio",
-            "-o",
-            "-",
-            &watch_url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| AppError::upstream(format!("failed to spawn {yt_dlp_bin}: {e}")))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AppError::internal("yt-dlp stdout not captured"))?;
-
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-
-    let stream = ReaderStream::new(stdout);
-    let mut resp = Response::builder()
-        .status(StatusCode::OK)
-        .body(Body::from_stream(stream))
-        .map_err(|e| AppError::internal(format!("failed to build yt-dlp stream response: {e}")))?;
-    let ct = HeaderValue::from_str(content_type)
-        .unwrap_or_else(|_| HeaderValue::from_static("audio/mp4"));
-    resp.headers_mut().insert(header::CONTENT_TYPE, ct);
-    Ok(resp)
 }
 
 fn header_str(headers: &HeaderMap, key: &str) -> Option<String> {

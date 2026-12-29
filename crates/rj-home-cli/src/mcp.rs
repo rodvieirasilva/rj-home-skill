@@ -1,20 +1,26 @@
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 
 use anyhow::Result;
 use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::client::ApiClient;
 
 /// Run stdio JSON-RPC 2.0 MCP server delegating to the running `rj-home-server` HTTP `/mcp` endpoint.
 /// Strictly reserves stdout for JSON-RPC frames; diagnostics go to stderr.
 pub async fn run_stdio_mcp(client: &ApiClient) -> Result<()> {
-    let stdin = io::stdin();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = io::stdout();
-    let http = reqwest::Client::new();
     let mcp_url = format!("{}/mcp", client.base_url());
 
-    for line in stdin.lock().lines() {
-        let line = line?;
+    loop {
+        let next_line = tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            res = lines.next_line() => res?,
+        };
+        let Some(line) = next_line else {
+            break;
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -33,7 +39,8 @@ pub async fn run_stdio_mcp(client: &ApiClient) -> Result<()> {
             }
         };
 
-        let resp = http
+        let resp = client
+            .http()
             .post(&mcp_url)
             .header("x-request-id", client.run_id())
             .json(&req)

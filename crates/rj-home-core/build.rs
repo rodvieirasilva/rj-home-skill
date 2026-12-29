@@ -2,6 +2,9 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=../../.git/HEAD");
+    if std::path::Path::new("../../.git/logs/HEAD").exists() {
+        println!("cargo:rerun-if-changed=../../.git/logs/HEAD");
+    }
     println!("cargo:rerun-if-env-changed=RJ_HOME_BUILD_TIMESTAMP");
 
     let git_sha = Command::new("git")

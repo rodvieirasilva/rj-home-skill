@@ -61,15 +61,37 @@ async fn main() -> Result<()> {
     let listener = TcpListener::bind(addr).await?;
     info!(address = %listener.local_addr()?, "listening for HTTP traffic");
 
-    let serve_future = axum::serve(listener, router).with_graceful_shutdown(shutdown_signal());
-    if let Err(err) = serve_future.await {
-        anyhow::bail!("server error: {err}");
-    }
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let signal_task = tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
 
-    info!(
-        drain_timeout_secs = shutdown_timeout.as_secs(),
-        "rj-home-server shut down cleanly"
-    );
+    let serve_handle = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.changed().await;
+            })
+            .await
+    });
+
+    let _ = signal_task.await;
+    match tokio::time::timeout(shutdown_timeout, serve_handle).await {
+        Ok(Ok(Ok(()))) => {
+            info!(
+                drain_timeout_secs = shutdown_timeout.as_secs(),
+                "rj-home-server shut down cleanly"
+            );
+        }
+        Ok(Ok(Err(err))) => anyhow::bail!("server error: {err}"),
+        Ok(Err(err)) => anyhow::bail!("server task panicked: {err}"),
+        Err(_) => {
+            warn!(
+                drain_timeout_secs = shutdown_timeout.as_secs(),
+                "graceful shutdown drain timeout reached; forcing exit"
+            );
+        }
+    }
     Ok(())
 }
 

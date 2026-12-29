@@ -23,10 +23,31 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install tools (cargo-llvm-cov, cargo-audit, gitleaks, jscpd)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Web UI lint, coverage tests, and production build
+        working-directory: web
         run: |
-          cargo install cargo-llvm-cov cargo-audit --locked
-          npm install -g jscpd
+          npm ci
+          npm run lint
+          npm run test:coverage
+          npm run build
+          ! grep -rn 'data-testid' dist/
+
+      - name: Install tools (cargo-llvm-cov, cargo-audit, jscpd, shfmt)
+        run: |
+          cargo install cargo-llvm-cov --version 0.6.16 --locked
+          cargo install cargo-audit --version 0.23.0 --locked
+          npm install -g jscpd@5.4.3
+
+      - name: Shell script syntax & lint
+        run: |
+          bash -n scripts/*.sh
+          shellcheck -S warning scripts/*.sh
 
       - name: Format check
         run: cargo fmt --all -- --check

@@ -1,19 +1,62 @@
+use std::sync::Arc;
 use std::time::Instant;
 
+use axum::body::{to_bytes, Body};
 use axum::extract::{MatchedPath, Request, State};
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, Method};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tracing::{info, info_span, Instrument};
 use uuid::Uuid;
 
+use crate::metrics::Metrics;
 use crate::routes;
 use crate::state::AppState;
 
 const MAX_REQUEST_BODY_BYTES: usize = 512 * 1024;
+const MAX_PROBLEM_BODY_BYTES: usize = 64 * 1024;
+
+struct InFlightGuard {
+    metrics: Arc<Metrics>,
+}
+
+impl InFlightGuard {
+    fn enter(metrics: Arc<Metrics>) -> Self {
+        metrics.inc_in_flight();
+        Self { metrics }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.metrics.dec_in_flight();
+    }
+}
+
+fn build_cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
+            origin.to_str().is_ok_and(|s| {
+                url::Url::parse(s)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                    .is_some_and(|h| {
+                        h == "localhost"
+                            || h == "127.0.0.1"
+                            || h == "::1"
+                            || h.ends_with(".home.arpa")
+                            || h.ends_with(".ts.net")
+                            || h.rsplit('.').next() == Some("local")
+                    })
+            })
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::HEAD])
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT])
+}
 
 /// Build the Axum router honoring the strict public/private path contract:
 /// - Public (via Funnel / LAN Caddy): `POST /alexa`, `GET|HEAD /alexa/stream/{token}`
@@ -22,7 +65,10 @@ const MAX_REQUEST_BODY_BYTES: usize = 512 * 1024;
 pub fn build_router(state: AppState) -> Router {
     let api_routes = Router::new()
         .route("/status", get(routes::api::get_status))
+        .route("/scopes", get(routes::api::list_scopes))
         .route("/play", post(routes::api::play_now))
+        .route("/seek", post(routes::api::seek_playback))
+        .route("/whatsapp/send", post(routes::api::send_whatsapp))
         .route(
             "/queue",
             get(routes::api::list_queue)
@@ -56,7 +102,25 @@ pub fn build_router(state: AppState) -> Router {
             "/alexa/stream/{token}",
             get(routes::alexa::stream_audio).head(routes::alexa::stream_audio),
         )
-        // Private operational & docs surface
+        // Private operational, embedded React Web UI & docs surface (NEVER under /alexa/*)
+        .route("/", get(routes::static_assets::serve_index))
+        .route("/ui", get(routes::static_assets::serve_index))
+        .route(
+            "/assets/{*path}",
+            get(routes::static_assets::serve_static_asset),
+        )
+        .route(
+            "/favicon.svg",
+            get(routes::static_assets::serve_static_asset),
+        )
+        .route(
+            "/manifest.webmanifest",
+            get(routes::static_assets::serve_static_asset),
+        )
+        .route(
+            "/robots.txt",
+            get(routes::static_assets::serve_static_asset),
+        )
         .route("/healthz", get(routes::health::healthz))
         .route("/readyz", get(routes::health::readyz))
         .route("/version", get(routes::health::version))
@@ -68,6 +132,7 @@ pub fn build_router(state: AppState) -> Router {
         // Private REST API (explicitly versioned + /api alias)
         .nest("/api/v1", api_routes.clone())
         .nest("/api", api_routes)
+        .layer(build_cors_layer())
         .layer(RequestBodyLimitLayer::new(MAX_REQUEST_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -82,7 +147,7 @@ async fn mdc_and_metrics_middleware(
     next: Next,
 ) -> Response {
     let started = Instant::now();
-    state.metrics.inc_in_flight();
+    let _in_flight_guard = InFlightGuard::enter(state.metrics.clone());
 
     let request_id = req
         .headers()
@@ -119,7 +184,34 @@ async fn mdc_and_metrics_middleware(
     let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     let status = response.status().as_u16();
 
-    state.metrics.dec_in_flight();
+    // Ensure every RFC 9457 `application/problem+json` response includes `request_id`.
+    let is_problem = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("application/problem+json"));
+    if is_problem {
+        let (mut parts, body) = response.into_parts();
+        if let Ok(bytes) = to_bytes(body, MAX_PROBLEM_BODY_BYTES).await {
+            if let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if let Some(obj) = json.as_object_mut() {
+                    obj.entry("request_id".to_string())
+                        .or_insert_with(|| serde_json::Value::String(request_id.clone()));
+                }
+                if let Ok(patched) = serde_json::to_vec(&json) {
+                    parts.headers.remove(header::CONTENT_LENGTH);
+                    response = Response::from_parts(parts, Body::from(patched));
+                } else {
+                    response = Response::from_parts(parts, Body::from(bytes));
+                }
+            } else {
+                response = Response::from_parts(parts, Body::from(bytes));
+            }
+        } else {
+            response = Response::from_parts(parts, Body::empty());
+        }
+    }
+
     state
         .metrics
         .observe_http(&method, &route, status, duration_ms);

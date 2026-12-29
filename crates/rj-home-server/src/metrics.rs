@@ -8,6 +8,61 @@ const LATENCY_BUCKETS_MS: &[f64] = &[5.0, 25.0, 100.0, 250.0, 1000.0, 3000.0, 80
 
 type LatencyHistogramMap = BTreeMap<String, (Vec<u64>, f64, u64)>;
 
+const KNOWN_ALEXA_LABELS: &[&str] = &[
+    "LaunchRequest",
+    "SessionEndedRequest",
+    "PlayMusicIntent",
+    "PlayQueueIntent",
+    "QueueMusicIntent",
+    "WhatsPlayingIntent",
+    "SeekForwardIntent",
+    "SeekBackwardIntent",
+    "SeekToIntent",
+    "SendLinkWhatsAppIntent",
+    "PlayPlaylistIntent",
+    "ShufflePlaylistIntent",
+    "AddCurrentToPlaylistIntent",
+    "AddSongToPlaylistIntent",
+    "ListPlaylistsIntent",
+    "AMAZON.PauseIntent",
+    "AMAZON.ResumeIntent",
+    "AMAZON.NextIntent",
+    "AMAZON.PreviousIntent",
+    "AMAZON.StartOverIntent",
+    "AMAZON.RepeatIntent",
+    "AMAZON.LoopOnIntent",
+    "AMAZON.LoopOffIntent",
+    "AMAZON.ShuffleOnIntent",
+    "AMAZON.ShuffleOffIntent",
+    "AMAZON.StopIntent",
+    "AMAZON.CancelIntent",
+    "AMAZON.HelpIntent",
+    "AMAZON.FallbackIntent",
+    "AudioPlayer.PlaybackStarted",
+    "AudioPlayer.PlaybackStopped",
+    "AudioPlayer.PlaybackNearlyFinished",
+    "AudioPlayer.PlaybackFinished",
+    "AudioPlayer.PlaybackFailed",
+    "PlaybackController.PlayCommandIssued",
+    "PlaybackController.PauseCommandIssued",
+    "PlaybackController.NextCommandIssued",
+    "PlaybackController.PreviousCommandIssued",
+    "System.ExceptionEncountered",
+];
+
+fn escape_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Low-cardinality Prometheus / OpenMetrics collector (RED + USE + domain counters).
 pub struct Metrics {
     started_at: Instant,
@@ -18,6 +73,7 @@ pub struct Metrics {
     alexa_verification_failures: AtomicU64,
     stream_requests_total: AtomicU64,
     stream_errors_total: AtomicU64,
+    stream_fallbacks_total: Mutex<BTreeMap<String, u64>>,
 }
 
 impl Default for Metrics {
@@ -37,6 +93,7 @@ impl Metrics {
             alexa_verification_failures: AtomicU64::new(0),
             stream_requests_total: AtomicU64::new(0),
             stream_errors_total: AtomicU64::new(0),
+            stream_fallbacks_total: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -68,8 +125,13 @@ impl Metrics {
     }
 
     pub fn inc_alexa_request(&self, request_label: &str) {
+        let bounded = if KNOWN_ALEXA_LABELS.contains(&request_label) {
+            request_label
+        } else {
+            "other"
+        };
         if let Ok(mut map) = self.alexa_requests_total.lock() {
-            *map.entry(request_label.to_string()).or_insert(0) += 1;
+            *map.entry(bounded.to_string()).or_insert(0) += 1;
         }
     }
 
@@ -84,6 +146,12 @@ impl Metrics {
 
     pub fn inc_stream_error(&self) {
         self.stream_errors_total.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn inc_stream_fallback(&self, reason: &str) {
+        if let Ok(mut map) = self.stream_fallbacks_total.lock() {
+            *map.entry(reason.to_string()).or_insert(0) += 1;
+        }
     }
 
     pub fn render_prometheus(&self) -> String {
@@ -117,9 +185,11 @@ impl Metrics {
         let _ = writeln!(out, "# TYPE rj_home_http_requests_total counter");
         if let Ok(map) = self.requests_total.lock() {
             for ((method, route, status), count) in map.iter() {
+                let m = escape_label(method);
+                let r = escape_label(route);
                 let _ = writeln!(
                     out,
-                    "rj_home_http_requests_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {count}"
+                    "rj_home_http_requests_total{{method=\"{m}\",route=\"{r}\",status=\"{status}\"}} {count}"
                 );
             }
         }
@@ -128,24 +198,25 @@ impl Metrics {
         let _ = writeln!(out, "# TYPE rj_home_http_request_duration_ms histogram");
         if let Ok(hist) = self.latency_buckets.lock() {
             for (route, (buckets, sum, count)) in hist.iter() {
+                let r = escape_label(route);
                 for (idx, bound) in LATENCY_BUCKETS_MS.iter().enumerate() {
                     let _ = writeln!(
                         out,
-                        "rj_home_http_request_duration_ms_bucket{{route=\"{route}\",le=\"{bound}\"}} {}",
+                        "rj_home_http_request_duration_ms_bucket{{route=\"{r}\",le=\"{bound}\"}} {}",
                         buckets[idx]
                     );
                 }
                 let _ = writeln!(
                     out,
-                    "rj_home_http_request_duration_ms_bucket{{route=\"{route}\",le=\"+Inf\"}} {count}"
+                    "rj_home_http_request_duration_ms_bucket{{route=\"{r}\",le=\"+Inf\"}} {count}"
                 );
                 let _ = writeln!(
                     out,
-                    "rj_home_http_request_duration_ms_sum{{route=\"{route}\"}} {sum:.3}"
+                    "rj_home_http_request_duration_ms_sum{{route=\"{r}\"}} {sum:.3}"
                 );
                 let _ = writeln!(
                     out,
-                    "rj_home_http_request_duration_ms_count{{route=\"{route}\"}} {count}"
+                    "rj_home_http_request_duration_ms_count{{route=\"{r}\"}} {count}"
                 );
             }
         }
@@ -157,10 +228,8 @@ impl Metrics {
         let _ = writeln!(out, "# TYPE rj_home_alexa_requests_total counter");
         if let Ok(map) = self.alexa_requests_total.lock() {
             for (label, count) in map.iter() {
-                let _ = writeln!(
-                    out,
-                    "rj_home_alexa_requests_total{{kind=\"{label}\"}} {count}"
-                );
+                let l = escape_label(label);
+                let _ = writeln!(out, "rj_home_alexa_requests_total{{kind=\"{l}\"}} {count}");
             }
         }
 
@@ -199,6 +268,21 @@ impl Metrics {
             "rj_home_stream_errors_total {}",
             self.stream_errors_total.load(Ordering::Relaxed)
         );
+
+        let _ = writeln!(
+            out,
+            "# HELP rj_home_stream_fallbacks_total Audio stream fallback invocations by reason."
+        );
+        let _ = writeln!(out, "# TYPE rj_home_stream_fallbacks_total counter");
+        if let Ok(map) = self.stream_fallbacks_total.lock() {
+            for (reason, count) in map.iter() {
+                let r = escape_label(reason);
+                let _ = writeln!(
+                    out,
+                    "rj_home_stream_fallbacks_total{{reason=\"{r}\"}} {count}"
+                );
+            }
+        }
 
         out
     }

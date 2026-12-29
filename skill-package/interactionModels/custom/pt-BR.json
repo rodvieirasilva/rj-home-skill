@@ -19,6 +19,12 @@
             "ouvir música",
             "pedir música",
             "colocar música",
+            "trocar música",
+            "trocar de música",
+            "mudar música",
+            "mudar de música",
+            "outra música",
+            "nova música",
             "tocar {query}",
             "toca {query}",
             "toque {query}",
@@ -50,7 +56,11 @@
             "solta {query}",
             "soltar {query}",
             "manda {query}",
-            "mandar {query}"
+            "mandar {query}",
+            "trocar para {query}",
+            "mudar para {query}",
+            "trocar para a música {query}",
+            "mudar para a música {query}"
           ]
         },
         {
@@ -174,9 +184,92 @@
           "slots": [],
           "samples": [
             "o que está tocando",
+            "o que tá tocando",
             "que música é essa",
+            "qual é essa música",
+            "qual o nome dessa música",
+            "qual o nome da música",
             "qual música está tocando",
-            "quem canta essa música"
+            "quem canta essa música",
+            "quem está tocando",
+            "me diz o nome da música",
+            "diga o nome da música"
+          ]
+        },
+        {
+          "name": "SeekForwardIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "adiantar {duration}",
+            "adianta {duration}",
+            "para adiantar {duration}",
+            "avançar {duration}",
+            "avança {duration}",
+            "para avançar {duration}",
+            "pular {duration}",
+            "pula {duration}",
+            "para pular {duration}",
+            "adiantar",
+            "avançar"
+          ]
+        },
+        {
+          "name": "SeekBackwardIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "voltar {duration}",
+            "volta {duration}",
+            "para voltar {duration}",
+            "retroceder {duration}",
+            "para retroceder {duration}",
+            "retornar {duration}",
+            "voltar um pouco",
+            "retroceder"
+          ]
+        },
+        {
+          "name": "SeekToIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "ir para {duration}",
+            "vá para {duration}",
+            "pular para {duration}",
+            "ir para o minuto {duration}",
+            "colocar em {duration}"
+          ]
+        },
+        {
+          "name": "SendLinkWhatsAppIntent",
+          "slots": [],
+          "samples": [
+            "me manda o link no whatsapp",
+            "manda o link no whatsapp",
+            "mandar o link no whatsapp",
+            "enviar o link no whatsapp",
+            "envia o link no whatsapp",
+            "me envia o link no whatsapp",
+            "manda essa música no whatsapp",
+            "mandar essa música no whatsapp",
+            "enviar essa música no whatsapp",
+            "compartilhar no whatsapp",
+            "compartilhar essa música no whatsapp",
+            "me manda o link",
+            "manda o link"
           ]
         },
         { "name": "AMAZON.PauseIntent", "samples": [] },
@@ -184,6 +277,7 @@
         { "name": "AMAZON.NextIntent", "samples": [] },
         { "name": "AMAZON.PreviousIntent", "samples": [] },
         { "name": "AMAZON.StartOverIntent", "samples": [] },
+        { "name": "AMAZON.RepeatIntent", "samples": [] },
         { "name": "AMAZON.LoopOnIntent", "samples": [] },
         { "name": "AMAZON.LoopOffIntent", "samples": [] },
         { "name": "AMAZON.ShuffleOnIntent", "samples": [] },

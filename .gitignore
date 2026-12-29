@@ -9,6 +9,9 @@ target/
 .ask/
 node_modules/
 dist/
+web/dist/
+web/coverage/
+coverage/
 build/
 .venv/
 __pycache__/

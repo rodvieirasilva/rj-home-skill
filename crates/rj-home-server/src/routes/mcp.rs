@@ -214,103 +214,10 @@ async fn handle_tool_call(state: &AppState, params: &Value) -> Result<Value, Str
     }))
 }
 
+const MCP_TOOLS_JSON: &str = include_str!("../../assets/mcp_tools.json");
+
 pub fn mcp_tool_definitions() -> Value {
-    json!([
-        {
-            "name": "rj_home_status",
-            "description": "Get current playback state, queued tracks, and recent history.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "scope": { "type": "string" } }
-            },
-            "annotations": { "readOnlyHint": true, "idempotentHint": true }
-        },
-        {
-            "name": "rj_home_search",
-            "description": "Search YouTube tracks without modifying playback state.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["query"],
-                "properties": {
-                    "query": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 20 }
-                }
-            },
-            "annotations": { "readOnlyHint": true, "idempotentHint": true }
-        },
-        {
-            "name": "rj_home_play",
-            "description": "Queue a track at the front for immediate Alexa playback.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["query"],
-                "properties": {
-                    "query": { "type": "string" },
-                    "scope": { "type": "string" },
-                    "replace_queue": { "type": "boolean" }
-                }
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false }
-        },
-        {
-            "name": "rj_home_queue_add",
-            "description": "Append a YouTube track to the playback queue.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["query"],
-                "properties": {
-                    "query": { "type": "string" },
-                    "scope": { "type": "string" }
-                }
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false }
-        },
-        {
-            "name": "rj_home_queue_clear",
-            "description": "Clear queued tracks for a scope (supports dry_run).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "scope": { "type": "string" },
-                    "dry_run": { "type": "boolean" }
-                }
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true }
-        },
-        {
-            "name": "rj_home_playlist_list",
-            "description": "List all saved playlists and their track counts.",
-            "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true, "idempotentHint": true }
-        },
-        {
-            "name": "rj_home_playlist_add",
-            "description": "Search YouTube and add a song to a named playlist (auto-creates if missing).",
-            "inputSchema": {
-                "type": "object",
-                "required": ["playlist", "query"],
-                "properties": {
-                    "playlist": { "type": "string" },
-                    "query": { "type": "string" }
-                }
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false }
-        },
-        {
-            "name": "rj_home_playlist_play",
-            "description": "Load a named playlist into the queue in sequential or random order.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["playlist"],
-                "properties": {
-                    "playlist": { "type": "string" },
-                    "mode": { "type": "string", "enum": ["sequential", "random"] },
-                    "scope": { "type": "string" }
-                }
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false }
-        }
-    ])
+    serde_json::from_str(MCP_TOOLS_JSON).unwrap_or_else(|_| json!([]))
 }
 
 fn is_allowed_local_origin(origin: &str) -> bool {

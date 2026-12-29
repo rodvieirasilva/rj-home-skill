@@ -16,6 +16,11 @@
             "play a song",
             "play music",
             "choose a song",
+            "change song",
+            "change the song",
+            "switch song",
+            "another song",
+            "new song",
             "play {query}",
             "to play {query}",
             "play the song {query}",
@@ -24,7 +29,9 @@
             "play {query} on youtube",
             "put on {query}",
             "listen to {query}",
-            "start playing {query}"
+            "start playing {query}",
+            "change to {query}",
+            "switch to {query}"
           ]
         },
         {
@@ -143,8 +150,80 @@
             "what is playing",
             "what's playing",
             "what song is this",
+            "what is the name of this song",
+            "what's the name of this song",
+            "what track is this",
             "who sings this",
-            "current track"
+            "who is playing",
+            "current track",
+            "name of the song"
+          ]
+        },
+        {
+          "name": "SeekForwardIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "fast forward {duration}",
+            "skip forward {duration}",
+            "skip ahead {duration}",
+            "seek forward {duration}",
+            "jump forward {duration}",
+            "forward {duration}",
+            "fast forward",
+            "skip ahead"
+          ]
+        },
+        {
+          "name": "SeekBackwardIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "rewind {duration}",
+            "go back {duration}",
+            "skip back {duration}",
+            "seek backward {duration}",
+            "jump back {duration}",
+            "back {duration}",
+            "rewind",
+            "go back"
+          ]
+        },
+        {
+          "name": "SeekToIntent",
+          "slots": [
+            {
+              "name": "duration",
+              "type": "AMAZON.DURATION"
+            }
+          ],
+          "samples": [
+            "jump to {duration}",
+            "go to {duration}",
+            "seek to {duration}",
+            "skip to {duration}"
+          ]
+        },
+        {
+          "name": "SendLinkWhatsAppIntent",
+          "slots": [],
+          "samples": [
+            "send me the link on whatsapp",
+            "send the link on whatsapp",
+            "send this song to whatsapp",
+            "send this link to whatsapp",
+            "share on whatsapp",
+            "share this song on whatsapp",
+            "send me the youtube link",
+            "send me the link"
           ]
         },
         { "name": "AMAZON.PauseIntent", "samples": [] },
@@ -152,6 +231,7 @@
         { "name": "AMAZON.NextIntent", "samples": [] },
         { "name": "AMAZON.PreviousIntent", "samples": [] },
         { "name": "AMAZON.StartOverIntent", "samples": [] },
+        { "name": "AMAZON.RepeatIntent", "samples": [] },
         { "name": "AMAZON.LoopOnIntent", "samples": [] },
         { "name": "AMAZON.LoopOffIntent", "samples": [] },
         { "name": "AMAZON.ShuffleOnIntent", "samples": [] },

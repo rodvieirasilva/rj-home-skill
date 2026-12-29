@@ -5,22 +5,28 @@ Personal Amazon Alexa Custom Skill and local homelab YouTube audio gateway.
 ## Endpoints
 - Public (via Tailscale Funnel / LAN Caddy):
   - `POST /alexa` — Amazon Alexa Custom Skill webhook (requires valid Alexa X.509 cert chain, RSA signature, +-150s timestamp, and Skill ID).
-  - `GET /alexa/stream/{token}` — HMAC-SHA256 signed YouTube M4A/AAC stream proxy with HTTP `Range` support.
+  - `GET|HEAD /alexa/stream/{token}` — HMAC-SHA256 signed YouTube M4A/AAC stream proxy with HTTP `Range` support.
 - Private (LAN / Tailnet only, never exposed under `/alexa`):
+  - `GET /` & `GET /ui` — Offline-ready Web UI dashboard (now playing, queue, last plays & YouTube links, playlists, search audits, seek, WhatsApp sharing).
   - `GET /healthz` — Liveness probe.
-  - `GET /readyz` — Readiness probe (SQLite + yt-dlp).
+  - `GET /readyz` — Readiness probe (SQLite + yt-dlp + Waxum status).
   - `GET /version` — SemVer, Git commit SHA, UTC build timestamp.
   - `GET /metrics` — Prometheus / OpenMetrics telemetry.
   - `GET /openapi.json` — OpenAPI 3.1 schema.
-  - `GET /docs` — Interactive Swagger UI.
-  - `GET /api/v1/status` — Composite playback state, queue, and history.
+  - `GET /docs` — Offline-ready interactive API docs.
+  - `GET /api/v1/status` — Composite playback state (including enqueued track and `last_error`), queue, and history.
+  - `GET /api/v1/scopes` — List known Echo/CLI scopes + Waxum configured flag.
   - `POST /api/v1/play` — Body `{"query":"...","replace_queue":false,"scope":"default"}`.
+  - `POST /api/v1/seek` — Body `{"delta_secs":30,"scope":"default"}` or `{"position_secs":120,"scope":"default"}`.
+  - `POST /api/v1/whatsapp/send` — Send current track (or `video_id`) YouTube link to WhatsApp via Waxum.
   - `GET /api/v1/queue` — List queued tracks.
   - `POST /api/v1/queue` — Body `{"query":"...","scope":"default"}`.
   - `DELETE /api/v1/queue` — Clear queue.
   - `GET /api/v1/search?q=...&limit=5&resolve_stream=false` — Search YouTube & optionally resolve stream.
+  - `GET /api/v1/audits?limit=20` — List recent Alexa/API YouTube search audit records.
   - `GET /api/v1/playlists` — List saved playlists.
   - `GET|DELETE /api/v1/playlists/{name}` — Show or delete a saved playlist.
   - `POST /api/v1/playlists/{name}/tracks` — Body `{"query":"..."}` (auto-creates playlist).
+  - `DELETE /api/v1/playlists/{name}/tracks/{video_id}` — Remove track(s) by video ID from a saved playlist.
   - `POST /api/v1/playlists/{name}/play` — Body `{"mode":"sequential|random","scope":"default","replace_queue":true}`.
   - `POST /mcp` — Streamable HTTP MCP JSON-RPC endpoint (`rj_home_status`, `rj_home_search`, `rj_home_play`, `rj_home_queue_add`, `rj_home_queue_clear`, `rj_home_playlist_list`, `rj_home_playlist_add`, `rj_home_playlist_play`).

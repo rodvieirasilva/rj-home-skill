@@ -1,4 +1,40 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Grace period beyond a track's remaining duration before a stuck `is_playing` flag auto-expires.
+pub const STALE_PLAYBACK_GRACE_SECS: u64 = 120;
+/// Maximum duration an unknown-length stream can stay marked `is_playing` without an AudioPlayer event.
+pub const STALE_UNKNOWN_DURATION_SECS: u64 = 3 * 3600;
+
+/// Returns `true` when a persisted `is_playing` flag is stale (the track must have already ended
+/// or Alexa missed sending `PlaybackStopped`/`PlaybackFinished`).
+pub fn is_playback_stale(
+    is_playing: bool,
+    duration_secs: Option<u64>,
+    offset_ms: u64,
+    updated_at: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    if !is_playing {
+        return false;
+    }
+    let Ok(updated) = DateTime::parse_from_rfc3339(updated_at) else {
+        return false;
+    };
+    let elapsed_secs = now
+        .signed_duration_since(updated.with_timezone(&Utc))
+        .num_seconds();
+    if elapsed_secs <= 0 {
+        return false;
+    }
+    let max_active_secs = match duration_secs {
+        Some(dur) if dur > 0 => dur
+            .saturating_sub(offset_ms / 1000)
+            .saturating_add(STALE_PLAYBACK_GRACE_SECS),
+        _ => STALE_UNKNOWN_DURATION_SECS,
+    };
+    (elapsed_secs as u64) > max_active_secs
+}
 
 /// Canonical YouTube audio track metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -30,11 +66,19 @@ pub struct PlaybackState {
     pub scope_id: String,
     pub current_track: Option<Track>,
     pub current_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enqueued_track: Option<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enqueued_token: Option<String>,
     pub offset_ms: u64,
     pub is_playing: bool,
     pub loop_enabled: bool,
     pub shuffle_enabled: bool,
     pub consecutive_failures: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error_at: Option<String>,
     pub updated_at: String,
 }
 
@@ -44,12 +88,25 @@ impl PlaybackState {
             scope_id: scope_id.to_string(),
             current_track: None,
             current_token: None,
+            enqueued_track: None,
+            enqueued_token: None,
             offset_ms: 0,
             is_playing: false,
             loop_enabled: false,
             shuffle_enabled: false,
             consecutive_failures: 0,
+            last_error: None,
+            last_error_at: None,
             updated_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+
+    /// Expire `is_playing` in memory if the track's remaining duration plus grace window has passed
+    /// with no AudioPlayer callback from Alexa.
+    pub fn normalize_staleness(&mut self, now: DateTime<Utc>) {
+        let dur = self.current_track.as_ref().and_then(|t| t.duration_secs);
+        if is_playback_stale(self.is_playing, dur, self.offset_ms, &self.updated_at, now) {
+            self.is_playing = false;
         }
     }
 }
@@ -71,6 +128,18 @@ pub struct HistoryEntry {
     pub id: i64,
     pub track: Track,
     pub played_at: String,
+}
+
+/// Summary of a known playback scope (used by Web UI / API to pick the active Echo device).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScopeSummary {
+    pub scope_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_artist: Option<String>,
+    pub is_playing: bool,
+    pub updated_at: String,
 }
 
 /// Composite status snapshot (prevents N+1 waterfalls for CLI/UI clients).

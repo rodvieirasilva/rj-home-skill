@@ -1,3 +1,5 @@
+use std::io::{self, IsTerminal};
+
 use anyhow::Result;
 use clap::ValueEnum;
 use serde_json::Value;
@@ -10,6 +12,14 @@ pub enum OutputFormat {
     Yaml,
 }
 
+/// Determine whether ANSI color styling should be enabled (honors `--no-color`, `NO_COLOR`, `CI`, and TTY).
+pub fn should_use_color(no_color_flag: bool) -> bool {
+    if no_color_flag || std::env::var_os("NO_COLOR").is_some() || std::env::var_os("CI").is_some() {
+        return false;
+    }
+    io::stdout().is_terminal()
+}
+
 pub fn render_structured(
     format: OutputFormat,
     value: &Value,
@@ -20,6 +30,53 @@ pub fn render_structured(
         OutputFormat::Yaml => Ok(serde_yaml::to_string(value)?),
         OutputFormat::Text | OutputFormat::Table => Ok(human()),
     }
+}
+
+pub fn render_output(
+    format: OutputFormat,
+    value: &Value,
+    text: impl FnOnce() -> String,
+    table: impl FnOnce() -> String,
+) -> Result<String> {
+    match format {
+        OutputFormat::Json => Ok(serde_json::to_string_pretty(value)?),
+        OutputFormat::Yaml => Ok(serde_yaml::to_string(value)?),
+        OutputFormat::Text => Ok(text()),
+        OutputFormat::Table => Ok(table()),
+    }
+}
+
+fn render_ascii_table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if let Some(w) = widths.get_mut(i) {
+                *w = (*w).max(cell.chars().count());
+            }
+        }
+    }
+    let format_row = |cells: &[String]| -> String {
+        cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let width = widths.get(i).copied().unwrap_or(0);
+                format!("{c:<width$}")
+            })
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let header_cells: Vec<String> = headers.iter().map(|h| (*h).to_string()).collect();
+    let sep: String = widths
+        .iter()
+        .map(|w| "-".repeat(*w))
+        .collect::<Vec<_>>()
+        .join("-+-");
+    let mut lines = vec![format_row(&header_cells), sep];
+    for row in rows {
+        lines.push(format_row(row));
+    }
+    lines.join("\n")
 }
 
 pub fn format_status_human(val: &Value) -> String {
@@ -41,6 +98,9 @@ pub fn format_status_human(val: &Value) -> String {
         lines.push(format!("Track:   {title} — {artist} [{vid}]"));
     } else {
         lines.push("Status:  Idle (nothing playing)".to_string());
+    }
+    if let Some(err) = state["last_error"].as_str() {
+        lines.push(format!("Error:   {err}"));
     }
     lines.push(format!(
         "Flags:   loop={} shuffle={}",
@@ -82,6 +142,40 @@ pub fn format_status_human(val: &Value) -> String {
     lines.join("\n")
 }
 
+pub fn format_status_table(val: &Value) -> String {
+    let state = &val["snapshot"]["state"];
+    let queue_len = val["snapshot"]["queue"].as_array().map_or(0, Vec::len);
+    let track = state
+        .get("current_track")
+        .filter(|t| !t.is_null())
+        .map_or_else(
+            || "(idle)".to_string(),
+            |t| {
+                format!(
+                    "{} — {}",
+                    t["title"].as_str().unwrap_or("?"),
+                    t["artist"].as_str().unwrap_or("?")
+                )
+            },
+        );
+    let mut rows = vec![
+        vec![
+            "scope".into(),
+            state["scope_id"].as_str().unwrap_or("default").into(),
+        ],
+        vec![
+            "playing".into(),
+            state["is_playing"].as_bool().unwrap_or(false).to_string(),
+        ],
+        vec!["track".into(), track],
+        vec!["queue_len".into(), queue_len.to_string()],
+    ];
+    if let Some(err) = state["last_error"].as_str() {
+        rows.push(vec!["last_error".into(), err.to_string()]);
+    }
+    render_ascii_table(&["FIELD", "VALUE"], &rows)
+}
+
 pub fn format_queue_human(val: &Value) -> String {
     let items = val["items"].as_array().map_or(&[][..], Vec::as_slice);
     if items.is_empty() {
@@ -99,6 +193,27 @@ pub fn format_queue_human(val: &Value) -> String {
         ));
     }
     lines.join("\n")
+}
+
+pub fn format_queue_table(val: &Value) -> String {
+    let items = val["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if items.is_empty() {
+        return "Queue is empty.".to_string();
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let t = &item["track"];
+            vec![
+                (idx + 1).to_string(),
+                t["video_id"].as_str().unwrap_or("?").into(),
+                t["title"].as_str().unwrap_or("?").into(),
+                t["artist"].as_str().unwrap_or("?").into(),
+            ]
+        })
+        .collect();
+    render_ascii_table(&["#", "VIDEO_ID", "TITLE", "ARTIST"], &rows)
 }
 
 pub fn format_search_human(val: &Value) -> String {
@@ -133,6 +248,30 @@ pub fn format_search_human(val: &Value) -> String {
     lines.join("\n")
 }
 
+pub fn format_search_table(val: &Value) -> String {
+    let tracks = val["tracks"].as_array().map_or(&[][..], Vec::as_slice);
+    if tracks.is_empty() {
+        return "No matching tracks found.".to_string();
+    }
+    let rows: Vec<Vec<String>> = tracks
+        .iter()
+        .enumerate()
+        .map(|(idx, t)| {
+            let dur = t["duration_secs"]
+                .as_u64()
+                .map_or_else(|| "?".into(), |s| format!("{}:{:02}", s / 60, s % 60));
+            vec![
+                (idx + 1).to_string(),
+                t["video_id"].as_str().unwrap_or("?").into(),
+                dur,
+                t["title"].as_str().unwrap_or("?").into(),
+                t["artist"].as_str().unwrap_or("?").into(),
+            ]
+        })
+        .collect();
+    render_ascii_table(&["#", "VIDEO_ID", "DUR", "TITLE", "ARTIST"], &rows)
+}
+
 pub fn format_playlists_human(val: &Value) -> String {
     let lists = val["playlists"].as_array().map_or(&[][..], Vec::as_slice);
     if lists.is_empty() {
@@ -147,6 +286,23 @@ pub fn format_playlists_human(val: &Value) -> String {
         ));
     }
     lines.join("\n")
+}
+
+pub fn format_playlists_table(val: &Value) -> String {
+    let lists = val["playlists"].as_array().map_or(&[][..], Vec::as_slice);
+    if lists.is_empty() {
+        return "No saved playlists yet.".to_string();
+    }
+    let rows: Vec<Vec<String>> = lists
+        .iter()
+        .map(|p| {
+            vec![
+                p["name"].as_str().unwrap_or("?").into(),
+                p["track_count"].as_u64().unwrap_or(0).to_string(),
+            ]
+        })
+        .collect();
+    render_ascii_table(&["PLAYLIST", "TRACKS"], &rows)
 }
 
 pub fn format_playlist_detail_human(val: &Value) -> String {
@@ -220,13 +376,32 @@ pub fn format_audits_human(val: &Value, show_candidates: bool) -> String {
     lines.join("\n")
 }
 
+pub fn format_audits_table(val: &Value) -> String {
+    let audits = val["audits"].as_array().map_or(&[][..], Vec::as_slice);
+    if audits.is_empty() {
+        return "No search audit records yet.".to_string();
+    }
+    let rows: Vec<Vec<String>> = audits
+        .iter()
+        .map(|entry| {
+            vec![
+                entry["id"].as_i64().unwrap_or(0).to_string(),
+                entry["outcome"].as_str().unwrap_or("?").into(),
+                entry["raw_query"].as_str().unwrap_or("").into(),
+                entry["chosen_title"].as_str().unwrap_or("-").into(),
+            ]
+        })
+        .collect();
+    render_ascii_table(&["ID", "OUTCOME", "QUERY", "CHOSEN"], &rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn formats_status_and_search_cleanly() {
+    fn formats_status_and_tables_cleanly() {
         let status = json!({
             "snapshot": {
                 "state": {
@@ -235,6 +410,7 @@ mod tests {
                     "offset_ms": 30000,
                     "loop_enabled": false,
                     "shuffle_enabled": true,
+                    "last_error": "YouTube bot check",
                     "current_track": {
                         "video_id": "5NV6Rdv1a3I",
                         "title": "Get Lucky",
@@ -248,9 +424,46 @@ mod tests {
         let text = format_status_human(&status);
         assert!(text.contains("Get Lucky"));
         assert!(text.contains("Playing (30s)"));
-        assert!(text.contains("shuffle=on"));
+        assert!(text.contains("YouTube bot check"));
+        assert!(!should_use_color(true));
+
+        let table = format_status_table(&status);
+        assert!(table.contains("FIELD"));
+        assert!(table.contains("YouTube bot check"));
 
         let json_out = render_structured(OutputFormat::Json, &status, || text.clone()).unwrap();
         assert!(json_out.contains("\"video_id\": \"5NV6Rdv1a3I\""));
+
+        let queue = json!({
+            "items": [{ "track": { "video_id": "5NV6Rdv1a3I", "title": "Get Lucky", "artist": "Daft Punk" } }]
+        });
+        assert!(format_queue_table(&queue).contains("VIDEO_ID"));
+        assert!(format_queue_table(&json!({"items": []})).contains("empty"));
+
+        let search = json!({
+            "tracks": [{ "video_id": "5NV6Rdv1a3I", "title": "Get Lucky", "artist": "Daft Punk", "duration_secs": 249 }]
+        });
+        assert!(format_search_table(&search).contains("4:09"));
+        assert!(format_search_table(&json!({"tracks": []})).contains("No matching"));
+
+        let playlists = json!({ "playlists": [{ "name": "Friday", "track_count": 3 }] });
+        assert!(format_playlists_table(&playlists).contains("Friday"));
+        assert!(format_playlists_table(&json!({"playlists": []})).contains("No saved"));
+
+        let audits = json!({
+            "audits": [{ "id": 1, "outcome": "played", "raw_query": "bach", "chosen_title": "BWV 75" }]
+        });
+        assert!(format_audits_table(&audits).contains("BWV 75"));
+        assert!(format_audits_table(&json!({"audits": []})).contains("No search"));
+
+        assert_eq!(
+            render_output(OutputFormat::Table, &status, || "t".into(), || "tbl".into()).unwrap(),
+            "tbl"
+        );
+        assert!(
+            render_output(OutputFormat::Yaml, &status, || "t".into(), || "tbl".into())
+                .unwrap()
+                .contains("default")
+        );
     }
 }

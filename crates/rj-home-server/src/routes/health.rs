@@ -45,6 +45,7 @@ pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
                 "sqlite": if db_ok { "ok" } else { "error" },
                 "yt_dlp": yt_dlp_version.unwrap_or_else(|| "unavailable".to_string()),
                 "alexa_skill_id": alexa_skill_status,
+                "waxum": if state.whatsapp.is_some() { "configured" } else { "not_configured" },
             },
             "modules": state.registry.module_names(),
         })),

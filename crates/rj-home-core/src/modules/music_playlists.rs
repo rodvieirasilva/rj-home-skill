@@ -4,7 +4,7 @@ use crate::modules::music::MusicModule;
 use crate::playback::PlaylistPlayMode;
 
 impl MusicModule {
-    pub(crate) fn handle_play_saved_playlist(
+    pub(crate) async fn handle_play_saved_playlist(
         &self,
         scope_id: &str,
         playlist_name: Option<String>,
@@ -51,7 +51,8 @@ impl MusicModule {
             PlaylistPlayMode::Random => "playlist_playing_random",
         };
         let spoken = speech.render(key, &[("name", &summary.name), ("title", &first.title)]);
-        self.start_track_response(scope_id, first, 0, spoken)
+        self.start_track_with_preflight(scope_id, first, 0, spoken, speech)
+            .await
     }
 
     pub(crate) fn handle_add_current_to_playlist(

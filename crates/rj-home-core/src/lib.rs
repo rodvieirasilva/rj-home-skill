@@ -6,6 +6,7 @@ pub mod modules;
 pub mod observability;
 pub mod playback;
 pub mod stream;
+pub mod whatsapp;
 pub mod youtube;
 
 pub use build_info::BuildInfo;

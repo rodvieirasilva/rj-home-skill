@@ -1,8 +1,11 @@
 [tools]
-gitleaks = "latest"
-"npm:jscpd" = "latest"
-"npm:ask-cli" = "latest"
-process-compose = "latest"
+"cargo:cargo-audit" = "0.23.0"
+gitleaks = "8.30.1"
+"npm:jscpd" = "5.4.3"
+"npm:ask-cli" = "2.30.7"
+process-compose = "1.130.0"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
 
 [env]
 CARGO_INCREMENTAL = "0"
@@ -11,12 +14,30 @@ CARGO_INCREMENTAL = "0"
 description = "Run rj-home-server locally in development mode"
 run = "ALEXA_VERIFY_REQUESTS=${ALEXA_VERIFY_REQUESTS:-false} STREAM_SIGNING_SECRET=${STREAM_SIGNING_SECRET:-dev-local-signing-secret-32-chars-minimum} cargo run --bin rj-home-server"
 
+[tasks."web:lint"]
+description = "Run Biome lint & format check on the React Web UI"
+run = "npm --prefix web run lint"
+
+[tasks."web:test"]
+description = "Run Vitest unit, integration, and WCAG axe-core accessibility tests with >=80% line coverage"
+run = "npm --prefix web run test:coverage"
+
+[tasks."web:build"]
+description = "Type-check and build the embedded React Web UI bundle (and verify data-testid stripping)"
+run = "npm --prefix web run build && ! grep -rn 'data-testid' web/dist/"
+
+[tasks."web:check"]
+description = "Run all Web UI checks (lint, coverage tests, production build, data-testid check)"
+depends = ["web:lint", "web:test", "web:build"]
+
 [tasks.build]
-description = "Build optimized release binaries (rj-home-server and rj-home)"
+description = "Build embedded Web UI and optimized release binaries (rj-home-server and rj-home)"
+depends = ["web:build"]
 run = "cargo build --release --workspace"
 
 [tasks.lint]
 description = "Run clippy with warnings denied"
+depends = ["web:build"]
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
 [tasks.format]
@@ -33,15 +54,17 @@ run = "jscpd --min-lines 10 --min-tokens 70 --threshold 5 --ignore '**/target/**
 
 [tasks.test]
 description = "Run unit & integration tests with >= 80% coverage enforcement"
+depends = ["web:build"]
 run = "cargo llvm-cov --workspace --lib --fail-under-lines 80 --summary-only"
 
 [tasks."test:all"]
 description = "Run full test suite (unit + integration + E2E) with coverage report"
+depends = ["web:build"]
 run = "cargo llvm-cov --workspace --fail-under-lines 80 --summary-only"
 
 [tasks."test:e2e"]
-description = "Run deterministic E2E tests (Alexa multi-song flows, security, stream Range, CLI)"
-run = "cargo test --package rj-home-server --test e2e_alexa_songs && cargo test --package rj-home-cli --test e2e_cli"
+description = "Run deterministic E2E tests (Alexa multi-song flows, controls, autoplay, security, stream Range, playlists, CLI)"
+run = "cargo test --package rj-home-server --test e2e_alexa_songs --test e2e_alexa_lifecycle --test e2e_alexa_controls --test e2e_autoplay --test e2e_security_and_ops --test e2e_stream_fallbacks --test e2e_playlists_and_audits --test e2e_seek_whatsapp_ui && cargo test --package rj-home-cli --test e2e_cli --test e2e_cli_playlists"
 
 [tasks."test:live"]
 description = "Run live YouTube E2E test simulating Alexa song requests against real YouTube"
@@ -57,7 +80,7 @@ run = "cargo audit --ignore RUSTSEC-2023-0071"
 
 [tasks.secrets]
 description = "Scan git history, staged changes, and source directories with gitleaks"
-run = "gitleaks git --no-banner --redact && gitleaks git --staged --no-banner --redact && gitleaks dir --no-banner --redact crates/ && gitleaks dir --no-banner --redact skill-package/ && gitleaks dir --no-banner --redact deploy/ && gitleaks dir --no-banner --redact scripts/"
+run = "gitleaks git --no-banner --redact && gitleaks git --staged --no-banner --redact && gitleaks dir --no-banner --redact crates/ && gitleaks dir --no-banner --redact web/src/ && gitleaks dir --no-banner --redact skill-package/ && gitleaks dir --no-banner --redact deploy/ && gitleaks dir --no-banner --redact scripts/"
 
 [tasks."yt-dlp:update"]
 description = "Check yt-dlp version and update via system package manager or pip"
@@ -99,6 +122,10 @@ run = "./scripts/simulate-alexa-skill.sh"
 description = "Verify rj-home-server readiness, ensure Alexa dev skill enablement is active, and probe Amazon Cloud -> Funnel -> asus"
 run = "./scripts/keepalive-alexa-skill.sh"
 
+[tasks."shell:lint"]
+description = "Validate Bash syntax, ShellCheck warnings, and shfmt formatting"
+run = "bash -n scripts/*.sh && shellcheck -S warning scripts/*.sh && shfmt -d -i 2 -ci scripts/"
+
 [tasks.check]
 description = "Run all pre-commit / CI checks in one command"
-depends = ["format:check", "lint", "dupes", "test:all", "secrets"]
+depends = ["web:check", "format:check", "lint", "shell:lint", "dupes", "test:all", "audit", "secrets"]

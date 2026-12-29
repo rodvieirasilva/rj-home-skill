@@ -29,6 +29,7 @@ rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 rsa = { version = "0.9", features = ["sha1", "sha2"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
+rust-embed = "8"
 rustls-pki-types = "1"
 rustls-webpki = "0.103"
 serde = { version = "1", features = ["derive"] }
@@ -71,6 +72,9 @@ cast_possible_wrap = "allow"
 doc_markdown = "allow"
 too_many_lines = "allow"
 struct_excessive_bools = "allow"
+
+[profile.dev]
+debug = 0
 
 [profile.release]
 opt-level = "s"
