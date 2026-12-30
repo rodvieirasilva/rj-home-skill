@@ -12,6 +12,7 @@ Personal Amazon Alexa Custom Skill and local homelab YouTube audio gateway.
   - `GET /readyz` — Readiness probe (SQLite + yt-dlp + Waxum status).
   - `GET /version` — SemVer, Git commit SHA, UTC build timestamp.
   - `GET /metrics` — Prometheus / OpenMetrics telemetry.
+  - `GET /statlite/metrics` — StatLite Metrics v1 JSON telemetry (private, never under `/alexa/*`).
   - `GET /openapi.json` — OpenAPI 3.1 schema.
   - `GET /docs` — Offline-ready interactive API docs.
   - `GET /api/v1/status` — Composite playback state (including enqueued track and `last_error`), queue, and history.

@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use crate::statlite::{StatLiteCollector, StatLiteReport};
 
 const LATENCY_BUCKETS_MS: &[f64] = &[5.0, 25.0, 100.0, 250.0, 1000.0, 3000.0, 8000.0];
 
@@ -74,6 +76,7 @@ pub struct Metrics {
     stream_requests_total: AtomicU64,
     stream_errors_total: AtomicU64,
     stream_fallbacks_total: Mutex<BTreeMap<String, u64>>,
+    statlite: StatLiteCollector,
 }
 
 impl Default for Metrics {
@@ -94,6 +97,7 @@ impl Metrics {
             stream_requests_total: AtomicU64::new(0),
             stream_errors_total: AtomicU64::new(0),
             stream_fallbacks_total: Mutex::new(BTreeMap::new()),
+            statlite: StatLiteCollector::new(),
         }
     }
 
@@ -152,6 +156,14 @@ impl Metrics {
         if let Ok(mut map) = self.stream_fallbacks_total.lock() {
             *map.entry(reason.to_string()).or_insert(0) += 1;
         }
+    }
+
+    pub fn observe_statlite(&self, status: u16, duration: Duration) {
+        self.statlite.observe(status, duration);
+    }
+
+    pub fn statlite_snapshot(&self, database_status: Option<&'static str>) -> StatLiteReport {
+        self.statlite.snapshot(database_status)
     }
 
     pub fn render_prometheus(&self) -> String {

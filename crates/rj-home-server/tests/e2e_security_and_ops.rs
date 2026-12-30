@@ -116,6 +116,7 @@ async fn e2e_alexa_security_verification_and_public_surface_isolation() {
         "/alexa/api/v1/status",
         "/alexa/api/v1/audits",
         "/alexa/metrics",
+        "/alexa/statlite/metrics",
         "/alexa/healthz",
     ] {
         let r = srv
@@ -312,4 +313,147 @@ async fn e2e_operational_docs_metrics_and_mcp_endpoints() {
         .unwrap();
     assert!(metrics.contains("rj_home_http_requests_total"));
     assert!(metrics.contains("rj_home_http_request_duration_ms_bucket"));
+}
+
+#[tokio::test]
+async fn e2e_statlite_metrics_v1_schema_counts_exclusion_and_isolation() {
+    let srv = spawn_test_server().await;
+
+    // First scrape before any other traffic: counters at 0, CPU deltas omitted on Linux
+    let first_resp = srv
+        .client
+        .get(format!("{}/statlite/metrics", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first_resp.status(), 200);
+    assert!(first_resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("application/json"));
+    let first: Value = first_resp.json().await.unwrap();
+    assert_eq!(first["schema"], "statlite-metrics/v1");
+    assert_eq!(first["integration"], "axum");
+    assert_eq!(first["status"], "UP");
+    assert_eq!(first["database_status"], "UP");
+    assert!(chrono::DateTime::parse_from_rfc3339(first["started_at"].as_str().unwrap()).is_ok());
+    assert_eq!(first["metrics"]["requests_total"], 0);
+    assert_eq!(first["metrics"]["responses_404_total"], 0);
+    assert_eq!(first["metrics"]["responses_4xx_total"], 0);
+    assert_eq!(first["metrics"]["responses_5xx_total"], 0);
+    assert_eq!(first["metrics"]["request_duration_seconds_total"], 0.0);
+    assert!(first["metrics"]["uptime_seconds"].as_f64().unwrap() >= 0.0);
+    assert!(first["metrics"].get("process_cpu_usage").is_none());
+    assert!(first["metrics"].get("host_cpu_usage").is_none());
+
+    // Repeated scrapes (including with arbitrary query string) must not increment counters
+    let second: Value = srv
+        .client
+        .get(format!("{}/statlite/metrics?probe=1&ts=123", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(second["metrics"]["requests_total"], 0);
+    assert_eq!(second["metrics"]["request_duration_seconds_total"], 0.0);
+
+    // 200 OK
+    let ok_resp = srv
+        .client
+        .get(format!("{}/healthz", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), 200);
+
+    // 400 Bad Request (4xx, non-404)
+    let bad_req = srv
+        .client
+        .post(format!("{}/api/v1/play", srv.base_url))
+        .json(&json!({"query": ""}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_req.status(), 400);
+
+    // 404 Not Found via private isolation check (/alexa/statlite/metrics MUST NOT be accessible)
+    let alexa_statlite = srv
+        .client
+        .get(format!("{}/alexa/statlite/metrics", srv.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(alexa_statlite.status(), 404);
+
+    // 502 Bad Gateway (5xx) when WhatsApp/waxum is not configured
+    let err_5xx = srv
+        .client
+        .post(format!("{}/api/v1/whatsapp/send", srv.base_url))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(err_5xx.status().is_server_error());
+
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    let third: Value = srv
+        .client
+        .get(format!("{}/statlite/metrics", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(third["metrics"]["requests_total"], 4);
+    assert_eq!(third["metrics"]["responses_404_total"], 1);
+    assert_eq!(third["metrics"]["responses_4xx_total"], 2);
+    assert_eq!(third["metrics"]["responses_5xx_total"], 1);
+    assert!(
+        third["metrics"]["request_duration_seconds_total"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        let heap = third["metrics"]["runtime_heap_used_bytes"]
+            .as_u64()
+            .unwrap();
+        assert!(heap > 0);
+        let mem_total = third["metrics"]["host_memory_total_bytes"]
+            .as_u64()
+            .unwrap();
+        let mem_used = third["metrics"]["host_memory_used_bytes"].as_u64().unwrap();
+        assert!(mem_total > 0);
+        assert!(mem_used <= mem_total);
+        let proc_cpu = third["metrics"]["process_cpu_usage"].as_f64().unwrap();
+        assert!(proc_cpu >= 0.0 && proc_cpu.is_finite());
+        if let Some(host_cpu) = third["metrics"]["host_cpu_usage"].as_f64() {
+            assert!((0.0..=1.0).contains(&host_cpu));
+        }
+    }
+
+    // One more scrape confirms scrape exclusion holds after non-zero traffic too
+    let fourth: Value = srv
+        .client
+        .get(format!("{}/statlite/metrics?again=true", srv.base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fourth["metrics"]["requests_total"], 4);
+    assert_eq!(
+        fourth["metrics"]["request_duration_seconds_total"],
+        third["metrics"]["request_duration_seconds_total"]
+    );
 }

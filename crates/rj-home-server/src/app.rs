@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::metrics::Metrics;
 use crate::routes;
 use crate::state::AppState;
+use crate::statlite::{is_statlite_scrape_path, STATLITE_METRICS_PATH};
 
 const MAX_REQUEST_BODY_BYTES: usize = 512 * 1024;
 const MAX_PROBLEM_BODY_BYTES: usize = 64 * 1024;
@@ -61,7 +62,7 @@ fn build_cors_layer() -> CorsLayer {
 /// Build the Axum router honoring the strict public/private path contract:
 /// - Public (via Funnel / LAN Caddy): `POST /alexa`, `GET|HEAD /alexa/stream/{token}`
 /// - Private (never mounted under `/alexa/*`): `/healthz`, `/readyz`, `/version`, `/metrics`,
-///   `/openapi.json`, `/docs`, `/llms.txt`, `/api/v1/*`, `/api/*`, `/mcp`.
+///   `/statlite/metrics`, `/openapi.json`, `/docs`, `/llms.txt`, `/api/v1/*`, `/api/*`, `/mcp`.
 pub fn build_router(state: AppState) -> Router {
     let api_routes = Router::new()
         .route("/status", get(routes::api::get_status))
@@ -125,6 +126,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/readyz", get(routes::health::readyz))
         .route("/version", get(routes::health::version))
         .route("/metrics", get(routes::health::metrics))
+        .route(STATLITE_METRICS_PATH, get(routes::health::statlite_metrics))
         .route("/openapi.json", get(routes::docs::openapi_json))
         .route("/docs", get(routes::docs::swagger_ui))
         .route("/llms.txt", get(routes::docs::llms_txt))
@@ -167,6 +169,7 @@ async fn mdc_and_metrics_middleware(
     }
 
     let method = req.method().as_str().to_string();
+    let is_statlite_scrape = is_statlite_scrape_path(req.uri().path());
     let route = req
         .extensions()
         .get::<MatchedPath>()
@@ -181,7 +184,8 @@ async fn mdc_and_metrics_middleware(
     );
 
     let mut response = next.run(req).instrument(span).await;
-    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let elapsed = started.elapsed();
+    let duration_ms = elapsed.as_secs_f64() * 1000.0;
     let status = response.status().as_u16();
 
     // Ensure every RFC 9457 `application/problem+json` response includes `request_id`.
@@ -215,6 +219,9 @@ async fn mdc_and_metrics_middleware(
     state
         .metrics
         .observe_http(&method, &route, status, duration_ms);
+    if !is_statlite_scrape {
+        state.metrics.observe_statlite(status, elapsed);
+    }
 
     if let Ok(val) = HeaderValue::from_str(&request_id) {
         response.headers_mut().insert("x-request-id", val);

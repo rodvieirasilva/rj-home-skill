@@ -65,3 +65,13 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
     );
     resp
 }
+
+pub async fn statlite_metrics(State(state): State<AppState>) -> impl IntoResponse {
+    let db_status = if state.store.health_check().is_ok() {
+        "UP"
+    } else {
+        "DOWN"
+    };
+    let report = state.metrics.statlite_snapshot(Some(db_status));
+    (StatusCode::OK, Json(report))
+}
