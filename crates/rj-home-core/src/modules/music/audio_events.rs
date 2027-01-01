@@ -214,10 +214,11 @@ impl MusicModule {
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        warn!(
+                        crate::log_exception!(
+                            warn,
+                            err,
                             scope_id,
                             seed_video_id = %current.video_id,
-                            error = %err,
                             "autoplay refill failed on PlaybackNearlyFinished"
                         );
                     }

@@ -43,7 +43,7 @@ pub async fn alexa_webhook(
         .await
     {
         state.metrics.inc_alexa_verification_failure();
-        warn!(error = %err, "Alexa request verification rejected");
+        rj_home_core::log_exception!(warn, err, "Alexa request verification rejected");
         return Err(ApiError::new(err, request_id));
     }
 
@@ -175,12 +175,16 @@ pub async fn stream_audio(
     let mut upstream_resp = match send_upstream(&resolved.url, &resolved.http_headers).await {
         Ok(resp) => resp,
         Err(e) => {
-            warn!(
+            let is_timeout = e.is_timeout();
+            let is_connect = e.is_connect();
+            let upstream_error = e.without_url();
+            rj_home_core::log_exception!(
+                warn,
+                upstream_error,
                 video_id = %claims.video_id,
                 upstream = %scrub_url(&resolved.url),
-                is_timeout = e.is_timeout(),
-                is_connect = e.is_connect(),
-                error = %e.without_url(),
+                is_timeout,
+                is_connect,
                 "upstream audio fetch failed; falling back to yt-dlp direct pipe"
             );
             if method == Method::HEAD {

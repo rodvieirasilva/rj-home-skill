@@ -178,7 +178,61 @@ All supported variables are documented in [.env.example](.env.example):
 | `STREAM_TOKEN_TTL_SECS` | `21600` | Signed stream token expiry (6 hours) |
 | `DATABASE_PATH` | `./data/rj-home.db` | SQLite database file path |
 | `YT_DLP_BIN` / `FFMPEG_BIN` | `yt-dlp` / `ffmpeg` | Media binaries |
-| `LOG_LEVEL` / `LOG_FORMAT` | `info` / `pretty` | Structured logging (`pretty` or `json`) |
+| `LOG_LEVEL` / `LOG_FORMAT` | `info` / `pretty` | Structured logging (`pretty` or `json`); `RUST_LOG` overrides the filter, `--log-level` / `LOG_LEVEL` / `MDC_FIELDS` are also supported |
+| `OBSERVABILITY_ENABLED` | `false` | Direct telemetry export switch (intentionally left `false` on process-compose hosts to avoid double ingestion) |
+| `OBSERVABILITY_SERVICE` | `rj-home-server` | `service` field on every log line |
+| `OBSERVABILITY_ENV` | `homelab` | `env` field on every log line |
+| `OBSERVABILITY_HOST` | OS hostname (`asus`) | `host` field on every log line |
+| `OBSERVABILITY_VERSION` | build version (`0.1.0`) | `version` field on every log line |
+| `OBSERVABILITY_GIT_SHA` | build git SHA | `git_sha` field on every log line |
+| `OBSERVABILITY_RELEASE_DATETIME` | build UTC timestamp | `release_datetime` field on every log line |
+| `OBSERVABILITY_OTLP_ENDPOINT` / `OBSERVABILITY_STREAM` | `http://observe.home.arpa/api/default/v1/logs` / `homelab_logs` | Reserved for direct OTLP export (not used on this process-compose host) |
+
+---
+
+## Observability & Structured Logs
+
+`LOG_FORMAT=json` emits one JSON object per line on `stderr`. Build values (`version`, `git_sha`,
+`release_datetime`) are injected by `crates/rj-home-core/build.rs` at compile time and can be
+overridden at runtime with the `OBSERVABILITY_*` variables above.
+
+Every record carries: `timestamp` (UTC RFC 3339), `observed_timestamp`, `level`, `severity_text`,
+`severity_number`, `logger`, `service`, `env`, `host`, `version`, `git_sha`, `release_datetime`,
+`message`, and any span/business fields flattened at top level (spans are flattened into the record,
+never nested).
+
+HTTP request logs (`message = "request completed"`) carry `request_id`, `trace_id`, `span_id`
+(from W3C `traceparent`, generated otherwise), `endpoint`, `http_method`, `http_status`,
+`duration_ms` and the existing aliases `method`, `route`, `status`, plus `event_name`
+(`http.request`, or `exception` for error responses). 4xx responses are `warn`; 5xx responses are
+`error` records with `exception.type`, `exception.message` and `exception.stacktrace` (one line,
+newlines escaped).
+
+| Alias in log | Canonical meaning |
+| :--- | :--- |
+| `level` | `severity_text` (same lowercase value; `severity_number` is the OTel number) |
+| `service` | `service.name` |
+| `env` | `deployment.environment.name` (`homelab`) |
+| `host` | `host.name` |
+| `version` | `service.version` |
+| `git_sha` | `vcs.revision` |
+| `release_datetime` | build/release timestamp (UTC) |
+| `method` / `route` / `status` | `http_method` / `http_route` (`endpoint`) / `http_status` |
+| `duration_ms` | request duration in milliseconds |
+| `span_id` | W3C span id propagated through the request span |
+
+Redaction is central in `rj-home-core::observability` (`redact_string`, `sanitize_string`): sensitive
+keys (`password`, `secret`, `token`, `authorization`, `cookie`, `api_key`, `private_key`,
+`credential`, `session`) are replaced with `[REDACTED]`, and free-form strings are scrubbed for PEM
+private keys, URL userinfo, secret query parameters, `Bearer`/`Basic` credentials,
+`Authorization`/`Cookie` headers and GitHub tokens. CR/LF are escaped and every string field is
+capped at 8192 bytes.
+
+On `asus`, `rj-home-server` is managed by the host `process-compose.service`: its JSON stderr lines
+land in `~/.config/process-compose/logs/process-compose.log` and are shipped by `otelcol-host`'s
+filelog receiver into OpenObserve stream `homelab_logs` (`process = rj-home-server`,
+`host_name = asus`). Direct OTLP export is therefore intentionally not enabled
+(`OBSERVABILITY_ENABLED=false`).
 
 ---
 

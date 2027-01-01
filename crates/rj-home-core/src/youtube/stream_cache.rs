@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use chrono::Utc;
 use tokio::sync::Notify;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::error::AppError;
 use crate::observability::scrub_url;
@@ -85,7 +85,12 @@ impl YtDlpProvider {
                 );
                 self.cache_put(stream.clone()).await;
             } else if let Err(ref err) = result {
-                warn!(video_id, error = %err, "failed to resolve YouTube audio stream");
+                crate::log_exception!(
+                    warn,
+                    err,
+                    video_id,
+                    "failed to resolve YouTube audio stream"
+                );
             }
             return result;
         }
@@ -109,9 +114,10 @@ impl YtDlpProvider {
         match self.run_yt_dlp(&args, self.resolve_timeout).await {
             Ok(raw) => parse_resolved_stream_json(video_id, &raw, self.cache_ttl),
             Err(first_err) if is_youtube_bot_check_error(&first_err.to_string()) => {
-                warn!(
+                crate::log_exception!(
+                    warn,
+                    first_err,
                     video_id,
-                    error = %first_err,
                     "yt-dlp hit YouTube bot check; retrying with fallback player clients"
                 );
                 let mut fallback_args = vec![

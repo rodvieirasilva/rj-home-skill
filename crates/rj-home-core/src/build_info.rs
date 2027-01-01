@@ -13,7 +13,9 @@ pub struct BuildInfo {
 
 impl BuildInfo {
     pub fn current(binary_name: &str) -> Self {
-        let version = env!("CARGO_PKG_VERSION").to_string();
+        let version = option_env!("RJ_HOME_VERSION")
+            .unwrap_or(env!("CARGO_PKG_VERSION"))
+            .to_string();
         let git_sha = option_env!("RJ_HOME_GIT_SHA")
             .unwrap_or("unknown")
             .to_string();

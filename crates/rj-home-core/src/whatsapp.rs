@@ -94,11 +94,12 @@ impl WaxumClient {
                 let is_timeout = e.is_timeout();
                 let is_connect = e.is_connect();
                 let e = e.without_url();
-                warn!(
+                crate::log_exception!(
+                    warn,
+                    e,
                     session = %self.session_id,
                     is_timeout,
                     is_connect,
-                    error = %e,
                     "waxum device lookup failed"
                 );
                 AppError::upstream(format!("waxum device lookup failed: {e}"))
@@ -167,12 +168,13 @@ impl WhatsAppSender for WaxumClient {
                 let is_timeout = e.is_timeout();
                 let is_connect = e.is_connect();
                 let e = e.without_url();
-                warn!(
+                crate::log_exception!(
+                    warn,
+                    e,
                     session = %self.session_id,
                     video_id = %track.video_id,
                     is_timeout,
                     is_connect,
-                    error = %e,
                     "waxum send failed"
                 );
                 AppError::upstream(format!("waxum send failed: {e}"))

@@ -1631,6 +1631,7 @@ dependencies = [
  "pem",
  "rand 0.8.8",
  "rcgen",
+ "regex",
  "reqwest",
  "rsa",
  "rusqlite",
@@ -1685,6 +1686,7 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]

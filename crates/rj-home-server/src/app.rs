@@ -8,11 +8,12 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
+use rj_home_core::observability::{capture_stacktrace, RequestContext};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
-use tracing::{info, info_span, Instrument};
-use uuid::Uuid;
+use tracing::{info_span, Instrument};
 
+use crate::error::RequestErrorDetails;
 use crate::metrics::Metrics;
 use crate::routes;
 use crate::state::AppState;
@@ -151,18 +152,19 @@ async fn mdc_and_metrics_middleware(
     let started = Instant::now();
     let _in_flight_guard = InFlightGuard::enter(state.metrics.clone());
 
-    let request_id = req
+    let request_id_header = req
         .headers()
         .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(|| Uuid::new_v4().to_string(), ToOwned::to_owned);
-
-    let trace_id = req
+        .and_then(|v| v.to_str().ok());
+    let traceparent_header = req
         .headers()
         .get("traceparent")
-        .and_then(|v| v.to_str().ok())
-        .map_or_else(|| request_id.clone(), ToOwned::to_owned);
+        .and_then(|v| v.to_str().ok());
+    let RequestContext {
+        request_id,
+        trace_id,
+        span_id,
+    } = RequestContext::from_headers(request_id_header, traceparent_header);
 
     if let Ok(val) = HeaderValue::from_str(&request_id) {
         req.headers_mut().insert("x-request-id", val);
@@ -179,8 +181,10 @@ async fn mdc_and_metrics_middleware(
         "http_request",
         request_id = %request_id,
         trace_id = %trace_id,
+        span_id = %span_id,
         method = %method,
-        route = %route
+        route = %route,
+        endpoint = %route
     );
 
     let mut response = next.run(req).instrument(span).await;
@@ -231,15 +235,237 @@ async fn mdc_and_metrics_middleware(
         HeaderValue::from_static("nosniff"),
     );
 
-    info!(
-        request_id = %request_id,
-        trace_id = %trace_id,
-        method = %method,
-        route = %route,
-        status = status,
-        duration_ms = format_args!("{duration_ms:.2}"),
-        "request completed"
-    );
+    let error_details = response.extensions().get::<RequestErrorDetails>().cloned();
+    log_request_completed(&RequestLogRecord {
+        request_id: &request_id,
+        trace_id: &trace_id,
+        span_id: &span_id,
+        method: &method,
+        route: &route,
+        status,
+        duration_ms,
+        error_details: error_details.as_ref(),
+    });
 
     response
+}
+
+struct RequestLogRecord<'a> {
+    request_id: &'a str,
+    trace_id: &'a str,
+    span_id: &'a str,
+    method: &'a str,
+    route: &'a str,
+    status: u16,
+    duration_ms: f64,
+    error_details: Option<&'a RequestErrorDetails>,
+}
+
+fn log_request_completed(record: &RequestLogRecord<'_>) {
+    let synthesized;
+    let error_details = if let Some(details) = record.error_details {
+        Some(details)
+    } else if record.status >= 400 {
+        synthesized = RequestErrorDetails {
+            exception_type: "HttpStatusError".to_string(),
+            exception_message: format!(
+                "{} {}: status {}",
+                record.method, record.route, record.status
+            ),
+            exception_stacktrace: capture_stacktrace(),
+        };
+        Some(&synthesized)
+    } else {
+        None
+    };
+
+    if let Some(details) = error_details {
+        if record.status >= 500 {
+            tracing::error!(
+                event_name = "exception",
+                request_id = %record.request_id,
+                trace_id = %record.trace_id,
+                span_id = %record.span_id,
+                endpoint = %record.route,
+                http_method = %record.method,
+                http_status = record.status,
+                method = %record.method,
+                route = %record.route,
+                status = record.status,
+                duration_ms = record.duration_ms,
+                exception.type = %details.exception_type,
+                exception.message = %details.exception_message,
+                exception.stacktrace = %details.exception_stacktrace,
+                "request completed"
+            );
+        } else {
+            tracing::warn!(
+                event_name = "exception",
+                request_id = %record.request_id,
+                trace_id = %record.trace_id,
+                span_id = %record.span_id,
+                endpoint = %record.route,
+                http_method = %record.method,
+                http_status = record.status,
+                method = %record.method,
+                route = %record.route,
+                status = record.status,
+                duration_ms = record.duration_ms,
+                exception.type = %details.exception_type,
+                exception.message = %details.exception_message,
+                exception.stacktrace = %details.exception_stacktrace,
+                "request completed"
+            );
+        }
+    } else {
+        tracing::info!(
+            event_name = "http.request",
+            request_id = %record.request_id,
+            trace_id = %record.trace_id,
+            span_id = %record.span_id,
+            endpoint = %record.route,
+            http_method = %record.method,
+            http_status = record.status,
+            method = %record.method,
+            route = %record.route,
+            status = record.status,
+            duration_ms = record.duration_ms,
+            "request completed"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Value;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    use super::*;
+
+    #[derive(Clone)]
+    struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for BufferWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for BufferWriter {
+        type Writer = BufferWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn capture_logs(run: impl FnOnce()) -> Vec<Value> {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let writer = BufferWriter(buffer.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(writer)
+            .json()
+            .flatten_event(true)
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        let bytes = buffer.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .expect("utf-8 log output")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("valid JSON line"))
+            .collect()
+    }
+
+    fn record<'a>(
+        request_id: &'a str,
+        status: u16,
+        error_details: Option<&'a RequestErrorDetails>,
+    ) -> RequestLogRecord<'a> {
+        RequestLogRecord {
+            request_id,
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+            span_id: "00f067aa0ba902b7",
+            method: "GET",
+            route: "/healthz",
+            status,
+            duration_ms: 1.25,
+            error_details,
+        }
+    }
+
+    #[test]
+    fn request_log_info_carries_full_request_context() {
+        let records = capture_logs(|| log_request_completed(&record("req-1", 200, None)));
+        assert_eq!(records.len(), 1);
+        let log = &records[0];
+        assert_eq!(log["level"], Value::String("INFO".into()));
+        assert_eq!(log["message"], Value::String("request completed".into()));
+        assert_eq!(log["event_name"], Value::String("http.request".into()));
+        assert_eq!(log["request_id"], Value::String("req-1".into()));
+        assert_eq!(
+            log["trace_id"],
+            Value::String("4bf92f3577b34da6a3ce929d0e0e4736".into())
+        );
+        assert_eq!(log["span_id"], Value::String("00f067aa0ba902b7".into()));
+        assert_eq!(log["endpoint"], Value::String("/healthz".into()));
+        assert_eq!(log["http_method"], Value::String("GET".into()));
+        assert_eq!(log["http_status"], Value::from(200_u64));
+        assert_eq!(log["method"], Value::String("GET".into()));
+        assert_eq!(log["route"], Value::String("/healthz".into()));
+        assert_eq!(log["status"], Value::from(200_u64));
+        assert_eq!(log["duration_ms"], Value::from(1.25_f64));
+        assert!(log.get("exception.type").is_none());
+    }
+
+    #[test]
+    fn request_log_warn_uses_provided_exception_details() {
+        let details = RequestErrorDetails {
+            exception_type: "rj_home_core::error::AppError".into(),
+            exception_message: "validation error: bad input".into(),
+            exception_stacktrace: "stack frame".into(),
+        };
+        let records = capture_logs(|| log_request_completed(&record("req-2", 400, Some(&details))));
+        assert_eq!(records.len(), 1);
+        let log = &records[0];
+        assert_eq!(log["level"], Value::String("WARN".into()));
+        assert_eq!(log["event_name"], Value::String("exception".into()));
+        assert_eq!(
+            log["exception.type"],
+            Value::String("rj_home_core::error::AppError".into())
+        );
+        assert_eq!(
+            log["exception.message"],
+            Value::String("validation error: bad input".into())
+        );
+        assert_eq!(
+            log["exception.stacktrace"],
+            Value::String("stack frame".into())
+        );
+    }
+
+    #[test]
+    fn request_log_error_synthesizes_exception_without_handler_details() {
+        let records = capture_logs(|| log_request_completed(&record("req-3", 500, None)));
+        assert_eq!(records.len(), 1);
+        let log = &records[0];
+        assert_eq!(log["level"], Value::String("ERROR".into()));
+        assert_eq!(log["event_name"], Value::String("exception".into()));
+        assert_eq!(
+            log["exception.type"],
+            Value::String("HttpStatusError".into())
+        );
+        assert!(log["exception.message"]
+            .as_str()
+            .unwrap()
+            .contains("status 500"));
+        assert_ne!(log["exception.stacktrace"].as_str().unwrap(), "");
+    }
 }

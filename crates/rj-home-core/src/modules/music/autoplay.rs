@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::alexa::{AlexaDirective, AlexaResponseEnvelope, PlayBehavior};
 use crate::error::AppError;
@@ -39,7 +39,7 @@ impl MusicModule {
                 Ok(tracks) if !tracks.is_empty() => {
                     let count = tracks.len();
                     if let Err(err) = store.enqueue(&scope, &tracks, Some("autoplay")) {
-                        warn!(scope = %scope, error = %err, "failed to enqueue autoplay tracks");
+                        crate::log_exception!(warn, err, scope = %scope, "failed to enqueue autoplay tracks");
                     } else {
                         info!(
                             scope = %scope,
@@ -52,7 +52,7 @@ impl MusicModule {
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    warn!(seed_video_id = %seed, error = %err, "background autoplay fetch failed");
+                    crate::log_exception!(warn, err, seed_video_id = %seed, "background autoplay fetch failed");
                 }
             }
         });

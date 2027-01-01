@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::error::AppError;
 use crate::modules::music::MusicModule;
@@ -79,14 +79,15 @@ impl MusicModule {
                 });
             }
             Err(err) => {
-                warn!(
+                crate::log_exception!(
+                    warn,
+                    err,
                     intent,
                     locale = %options.locale,
                     search_lang = %options.lang,
                     search_region = %options.region,
                     raw_query,
                     normalized_query = %normalized,
-                    error = %err,
                     duration_ms,
                     "YouTube search failed"
                 );

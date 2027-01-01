@@ -18,6 +18,7 @@ futures-util.workspace = true
 hmac.workspace = true
 pem.workspace = true
 rand.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 rsa.workspace = true
 rusqlite.workspace = true

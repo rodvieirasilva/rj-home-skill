@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::error::AppError;
 use crate::playback::Track;
@@ -202,7 +202,7 @@ impl YouTubeProvider for YtDlpProvider {
                         debug!(query = %normalized, "InnerTube returned 0 tracks; falling back to yt-dlp");
                     }
                     Err(err) => {
-                        warn!(query = %normalized, error = %err, "InnerTube search failed; falling back to yt-dlp");
+                        crate::log_exception!(warn, err, query = %normalized, "InnerTube search failed; falling back to yt-dlp");
                     }
                 }
             }
@@ -279,7 +279,12 @@ impl YouTubeProvider for YtDlpProvider {
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    warn!(seed_video_id, error = %err, "InnerTube radio mix failed; falling back to yt-dlp");
+                    crate::log_exception!(
+                        warn,
+                        err,
+                        seed_video_id,
+                        "InnerTube radio mix failed; falling back to yt-dlp"
+                    );
                 }
             }
         }

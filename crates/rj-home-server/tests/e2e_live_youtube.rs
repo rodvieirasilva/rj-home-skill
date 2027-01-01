@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use common::{build_alexa_intent, MemoryCertFetcher, TestAlexaPki, TEST_CERT_URL, TEST_SKILL_ID};
 use rj_home_core::alexa::AlexaVerifier;
-use rj_home_core::config::LogFormat;
+use rj_home_core::config::{LogFormat, ObservabilityConfig};
 use rj_home_core::playback::PlaybackStore;
 use rj_home_core::youtube::{YouTubeProvider, YtDlpProvider};
 use rj_home_core::Config;
@@ -60,6 +60,7 @@ async fn live_e2e_alexa_requests_multiple_real_youtube_songs_and_streams_audio()
         log_level: "info".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 3,
         autoplay_enabled: true,

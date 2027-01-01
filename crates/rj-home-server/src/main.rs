@@ -30,7 +30,13 @@ async fn main() -> Result<()> {
     }
 
     let config = Config::from_env()?;
-    init_logging(&config.log_level, config.log_format);
+    let log_metadata = config.observability.log_metadata();
+    init_logging(
+        &config.log_level,
+        config.log_format,
+        &log_metadata,
+        &config.mdc_fields,
+    );
 
     let build_info = BuildInfo::current("rj-home-server");
     info!(
@@ -44,6 +50,12 @@ async fn main() -> Result<()> {
         alexa_verify = config.alexa_verify_requests,
         "starting rj-home-server"
     );
+
+    if config.observability.enabled {
+        warn!(
+            "OBSERVABILITY_ENABLED=true but direct OTLP export is intentionally not enabled for this process-compose-managed service; stdout/stderr JSON logs are shipped by the host otelcol-host filelog pipeline"
+        );
+    }
 
     if !config.alexa_verify_requests {
         warn!("ALEXA_VERIFY_REQUESTS=false (development mode only - DO NOT expose publicly)");

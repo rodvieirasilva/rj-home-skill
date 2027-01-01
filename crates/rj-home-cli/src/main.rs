@@ -4,7 +4,7 @@ use clap::{CommandFactory, Parser};
 use rj_home_cli::commands::{print_version, run, Cli, RunOptions};
 use rj_home_cli::format::{should_use_color, OutputFormat};
 use rj_home_core::config::LogFormat;
-use rj_home_core::observability::init_logging;
+use rj_home_core::observability::{init_logging, resolve_metadata_from_env};
 use serde_json::json;
 
 #[tokio::main]
@@ -32,7 +32,9 @@ async fn main() -> ExitCode {
     } else {
         LogFormat::Pretty
     };
-    init_logging(&log_level, log_fmt);
+    let metadata = resolve_metadata_from_env("rj-home");
+    let mdc_fields = std::env::var("MDC_FIELDS").unwrap_or_else(|_| "all".to_string());
+    init_logging(&log_level, log_fmt, &metadata, &mdc_fields);
 
     if cli.version {
         return print_version(format);

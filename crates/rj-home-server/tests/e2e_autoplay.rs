@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::Utc;
 use common::{build_alexa_intent, build_alexa_launch, build_audio_player_event};
 use rj_home_core::alexa::AlexaVerifier;
-use rj_home_core::config::LogFormat;
+use rj_home_core::config::{LogFormat, ObservabilityConfig};
 use rj_home_core::playback::{PlaybackStore, Track};
 use rj_home_core::youtube::{ResolvedStream, SearchOptions, SearchOutcome, YouTubeProvider};
 use rj_home_core::{AppError, Config};
@@ -117,6 +117,7 @@ async fn e2e_youtube_radio_autoplay_seeds_refills_and_launch_skips_autoplay() {
         log_level: "error".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
         autoplay_enabled: true,

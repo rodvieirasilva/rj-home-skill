@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use rj_home_core::alexa::AlexaVerifier;
-use rj_home_core::config::LogFormat;
+use rj_home_core::config::{LogFormat, ObservabilityConfig};
 use rj_home_core::playback::{PlaybackStore, Track};
 use rj_home_core::youtube::{ResolvedStream, SearchOutcome, YouTubeProvider};
 use rj_home_core::{AppError, Config};
@@ -99,6 +99,7 @@ pub async fn spawn_api_server() -> String {
         log_level: "error".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
         autoplay_enabled: true,

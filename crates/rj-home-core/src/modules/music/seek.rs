@@ -1,5 +1,3 @@
-use tracing::warn;
-
 use crate::alexa::{AlexaResponseEnvelope, LocalizedSpeech};
 use crate::error::AppError;
 use crate::modules::music::MusicModule;
@@ -187,10 +185,11 @@ impl MusicModule {
                 true,
             )),
             Err(err) => {
-                warn!(
+                crate::log_exception!(
+                    warn,
+                    err,
                     scope_id,
                     video_id = %track.video_id,
-                    error = %err,
                     "failed to send track link to WhatsApp via waxum"
                 );
                 Ok(AlexaResponseEnvelope::speak(

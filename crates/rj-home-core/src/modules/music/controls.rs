@@ -1,5 +1,3 @@
-use tracing::warn;
-
 use crate::alexa::{AlexaDirective, AlexaResponseEnvelope, LocalizedSpeech};
 use crate::error::AppError;
 use crate::modules::music::autoplay::fetch_deduped_autoplay;
@@ -105,7 +103,12 @@ impl MusicModule {
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        warn!(scope_id, error = %err, "autoplay refill failed on AMAZON.NextIntent");
+                        crate::log_exception!(
+                            warn,
+                            err,
+                            scope_id,
+                            "autoplay refill failed on AMAZON.NextIntent"
+                        );
                     }
                 }
             }

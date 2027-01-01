@@ -8,7 +8,7 @@ use axum::routing::get;
 use axum::Router;
 use chrono::Utc;
 use rj_home_core::alexa::AlexaVerifier;
-use rj_home_core::config::LogFormat;
+use rj_home_core::config::{LogFormat, ObservabilityConfig};
 use rj_home_core::playback::PlaybackStore;
 use rj_home_core::youtube::{ResolvedStream, SearchOutcome, YouTubeProvider};
 use rj_home_core::{AppError, Config};
@@ -109,6 +109,7 @@ async fn e2e_stream_fallbacks_403_yt_dlp_pipe_and_ffmpeg_transcode() {
         log_level: "error".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
         autoplay_enabled: true,
@@ -257,6 +258,7 @@ async fn e2e_alexa_speaks_informative_error_when_youtube_blocks_playback_or_sear
         log_level: "error".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
         autoplay_enabled: false,

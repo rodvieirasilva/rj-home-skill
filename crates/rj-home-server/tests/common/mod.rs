@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use rj_home_core::alexa::AlexaVerifier;
-use rj_home_core::config::LogFormat;
+use rj_home_core::config::{LogFormat, ObservabilityConfig};
 use rj_home_core::playback::PlaybackStore;
 use rj_home_core::Config;
 use rj_home_server::{build_router, AppState};
@@ -68,6 +68,7 @@ pub async fn spawn_test_server() -> TestServerHandle {
         log_level: "error".into(),
         log_format: LogFormat::Pretty,
         mdc_fields: "all".into(),
+        observability: ObservabilityConfig::defaults("rj-home-server"),
         shutdown_timeout: Duration::from_secs(5),
         max_consecutive_failures: 2,
         autoplay_enabled: true,

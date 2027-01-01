@@ -6,11 +6,81 @@ use std::time::Duration;
 use url::Url;
 
 use crate::error::AppError;
+use crate::observability::{
+    LogMetadata, DEFAULT_OTLP_ENDPOINT, DEFAULT_SERVICE_NAME, DEFAULT_STREAM,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
     Pretty,
     Json,
+}
+
+/// Observability identity/shape configuration (resource fields on every log line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservabilityConfig {
+    pub enabled: bool,
+    pub service: String,
+    pub env: String,
+    pub host: String,
+    pub version: String,
+    pub git_sha: String,
+    pub release_datetime: String,
+    pub otlp_endpoint: String,
+    pub stream: String,
+}
+
+impl ObservabilityConfig {
+    /// Documented defaults from build metadata, with no environment overrides.
+    pub fn defaults(default_service: &str) -> Self {
+        let metadata = LogMetadata::for_service(default_service);
+        Self {
+            enabled: false,
+            service: metadata.service,
+            env: metadata.env,
+            host: metadata.host,
+            version: metadata.version,
+            git_sha: metadata.git_sha,
+            release_datetime: metadata.release_datetime,
+            otlp_endpoint: DEFAULT_OTLP_ENDPOINT.to_string(),
+            stream: DEFAULT_STREAM.to_string(),
+        }
+    }
+
+    /// Resolve `OBSERVABILITY_*` overrides over the documented defaults.
+    pub fn from_map(
+        env: &HashMap<String, String>,
+        default_service: &str,
+    ) -> Result<Self, AppError> {
+        let defaults = Self::defaults(default_service);
+        Ok(Self {
+            enabled: parse_bool(env, "OBSERVABILITY_ENABLED", false)?,
+            service: get_or(env, "OBSERVABILITY_SERVICE", &defaults.service),
+            env: get_or(env, "OBSERVABILITY_ENV", &defaults.env),
+            host: get_or(env, "OBSERVABILITY_HOST", &defaults.host),
+            version: get_or(env, "OBSERVABILITY_VERSION", &defaults.version),
+            git_sha: get_or(env, "OBSERVABILITY_GIT_SHA", &defaults.git_sha),
+            release_datetime: get_or(
+                env,
+                "OBSERVABILITY_RELEASE_DATETIME",
+                &defaults.release_datetime,
+            ),
+            otlp_endpoint: get_or(env, "OBSERVABILITY_OTLP_ENDPOINT", &defaults.otlp_endpoint),
+            stream: get_or(env, "OBSERVABILITY_STREAM", &defaults.stream),
+        })
+    }
+
+    /// Process identity attached to every JSON log line.
+    pub fn log_metadata(&self) -> LogMetadata {
+        LogMetadata {
+            service: self.service.clone(),
+            env: self.env.clone(),
+            host: self.host.clone(),
+            version: self.version.clone(),
+            git_sha: self.git_sha.clone(),
+            release_datetime: self.release_datetime.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +112,7 @@ pub struct Config {
     pub log_level: String,
     pub log_format: LogFormat,
     pub mdc_fields: String,
+    pub observability: ObservabilityConfig,
     pub shutdown_timeout: Duration,
     pub max_consecutive_failures: u32,
     pub autoplay_enabled: bool,
@@ -156,6 +227,7 @@ impl Config {
         };
 
         let mdc_fields = get_or(env, "MDC_FIELDS", "all");
+        let observability = ObservabilityConfig::from_map(env, DEFAULT_SERVICE_NAME)?;
         let shutdown_timeout = Duration::from_secs(parse_u64(env, "SHUTDOWN_TIMEOUT_SECS", 10)?);
         let max_consecutive_failures =
             u32::try_from(parse_u64(env, "MAX_CONSECUTIVE_FAILURES", 3)?).unwrap_or(3);
@@ -209,6 +281,7 @@ impl Config {
             log_level,
             log_format,
             mdc_fields,
+            observability,
             shutdown_timeout,
             max_consecutive_failures,
             autoplay_enabled,
@@ -362,5 +435,63 @@ mod tests {
         let args = cfg2.yt_dlp_common_args();
         assert!(args.iter().any(|a| a == "--force-ipv4"));
         assert!(args.iter().any(|a| a == "--cookies"));
+    }
+
+    #[test]
+    fn observability_config_defaults_and_overrides() {
+        let cfg = Config::from_map(&base_env()).expect("valid config");
+        assert!(!cfg.observability.enabled);
+        assert_eq!(cfg.observability.service, "rj-home-server");
+        assert_eq!(cfg.observability.env, "homelab");
+        assert_ne!(cfg.observability.host, "");
+        assert_eq!(
+            cfg.observability.version,
+            crate::BuildInfo::current("rj-home-server").version
+        );
+        assert_eq!(
+            cfg.observability.otlp_endpoint,
+            "http://observe.home.arpa/api/default/v1/logs"
+        );
+        assert_eq!(cfg.observability.stream, "homelab_logs");
+
+        let mut env = base_env();
+        env.insert("OBSERVABILITY_ENABLED".into(), "true".into());
+        env.insert("OBSERVABILITY_SERVICE".into(), "custom-svc".into());
+        env.insert("OBSERVABILITY_ENV".into(), "prd".into());
+        env.insert("OBSERVABILITY_HOST".into(), "asus-edge".into());
+        env.insert("OBSERVABILITY_VERSION".into(), "9.9.9".into());
+        env.insert("OBSERVABILITY_GIT_SHA".into(), "deadbeef".into());
+        env.insert(
+            "OBSERVABILITY_RELEASE_DATETIME".into(),
+            "2026-02-03T04:05:06Z".into(),
+        );
+        env.insert(
+            "OBSERVABILITY_OTLP_ENDPOINT".into(),
+            "http://127.0.0.1:4318/v1/logs".into(),
+        );
+        env.insert("OBSERVABILITY_STREAM".into(), "custom_logs".into());
+        let cfg = Config::from_map(&env).expect("overridden config valid");
+        assert!(cfg.observability.enabled);
+        assert_eq!(cfg.observability.service, "custom-svc");
+        assert_eq!(cfg.observability.env, "prd");
+        assert_eq!(cfg.observability.host, "asus-edge");
+        assert_eq!(cfg.observability.version, "9.9.9");
+        assert_eq!(cfg.observability.git_sha, "deadbeef");
+        assert_eq!(cfg.observability.release_datetime, "2026-02-03T04:05:06Z");
+        assert_eq!(
+            cfg.observability.otlp_endpoint,
+            "http://127.0.0.1:4318/v1/logs"
+        );
+        assert_eq!(cfg.observability.stream, "custom_logs");
+        let metadata = cfg.observability.log_metadata();
+        assert_eq!(metadata.service, "custom-svc");
+        assert_eq!(metadata.release_datetime, "2026-02-03T04:05:06Z");
+    }
+
+    #[test]
+    fn rejects_invalid_observability_enabled() {
+        let mut env = base_env();
+        env.insert("OBSERVABILITY_ENABLED".into(), "maybe".into());
+        assert!(Config::from_map(&env).is_err());
     }
 }
